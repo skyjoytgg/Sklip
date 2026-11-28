@@ -83,7 +83,8 @@ def test_pseudo_du_streamer_dans_le_fil():
 
     def read(crop):
         seen.append(crop.shape)
-        return [{"text": "SkyjoyTGG Jett", "words": [{"text": "SkyjoyTGG"}, {"text": "Jett"}]}]
+        agent = ["Jett", "Sage", "Omen", "Sova"][len(seen) % 4]          # la victime change à chaque kill
+        return [{"text": f"SkyjoyTGG {agent}", "words": [{"text": "SkyjoyTGG"}, {"text": agent}]}]
 
     assert player_name("v", [float(t) for t in range(50)], frame=lambda t: np.zeros((1080, 1920, 3), np.uint8),
                        read=read) == "SkyjoyTGG"

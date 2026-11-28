@@ -176,7 +176,7 @@ def name_from_words(frames_words: list[set[str]]) -> str | None:
                 keys.add(k)
                 shown.setdefault(k, w.strip())
         cnt.update(keys)
-    for k, n in cnt.most_common():
+    for k, n in sorted(cnt.items(), key=lambda kv: (-kv[1], -len(kv[0]), kv[0])):   # même résultat sur tout PC
         if n < NAME_SHARE * len(seen):
             return None
         if len(k) >= 3 or k in SELF_WORDS:
