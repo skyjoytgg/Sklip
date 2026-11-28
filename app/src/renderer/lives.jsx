@@ -55,7 +55,7 @@ function LiveList({ onOpen }) {
 
 const TILES = [
   ['kill', 'Kills', (s) => s.kills], ['multikill', 'Multi-kills', (s) => s.multikills], ['ace', 'Aces', (s) => s.aces],
-  ['clutch', 'Clutchs', (s) => s.clutchs], ['funny_death', 'Morts', (s) => s.morts], ['marker', 'Marqueurs', (s) => s.marqueurs],
+  ['clutch', 'Clutchs', (s) => s.clutchs], ['clutch', 'Clutchs / aces des mates', (s) => s.moments_mates], ['funny_death', 'Morts', (s) => s.morts], ['marker', 'Marqueurs', (s) => s.marqueurs],
   ['community', 'Raids', (s) => (s.raids || []).length], ['twitch', 'Peak viewers', (s) => s.peak_viewers],
 ];
 

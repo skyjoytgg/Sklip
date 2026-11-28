@@ -12,7 +12,7 @@ const DEFAULTS = {
   durationsV2: true,                     // réglage passé à « 30 s à 5 min » (30 s n'est plus le défaut)
   durationsV3: true,                     // défaut passé de 1 min à 3 min
   // Durée par thème (Sky, 26/11) : TikTok Kills / Drôle courts, Best-of long. targetDuration reste en secours.
-  themeDurations: { kills: 60, drole: 60, communaute: 60, discussion: 60, bestof: 300 },
+  themeDurations: { kills: 60, reactions: 60, drole: 60, communaute: 60, discussion: 60, bestof: 300 },
   formats: ['9x16'],
   autoExport: false,                     // exporter tout seul les montages à la fin du live (option à cocher)
   teaser: true,                          // teaser au début des nouveaux montages

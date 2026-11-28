@@ -13,7 +13,11 @@ VIEWER_CLIP = (85.0, 10.0)           # clip viewer : créé APRÈS l'action, ext
 VIEWER_MAX = 100.0
 MAX_CLIP = 60.0
 # Fins de partie : la bannière arrive à la fin du dernier round ; l'écran du rang dure 1 à 3 s.
-TYPE_ROLL = {"victory": (10.0, 8.0), "defeat": (10.0, 8.0), "rr": (3.0, 6.0)}
+TYPE_ROLL = {"victory": (10.0, 8.0), "defeat": (10.0, 8.0), "rr": (3.0, 6.0),
+             # Bannières de fin de round (ceremony.py), placées 1 s avant la bannière. Clutch d'un mate : depuis
+             # qu'il est seul (meta.t_start) ; ace d'un mate : on ne voit pas ses kills, on prend large.
+             "clutch_mate": (6.0, 6.0), "ace_mate": (25.0, 6.0),
+             "team_ace": (15.0, 5.0), "flawless": (12.0, 5.0), "thrifty": (12.0, 5.0)}
 
 # Score de base par type (plus c'est haut, plus le moment est prioritaire).
 BASE_SCORES: dict[str, float] = {
@@ -32,6 +36,12 @@ BASE_SCORES: dict[str, float] = {
     "victory": 60,        # « VICTOIRE » en fin de partie (meta.score « 13-11 »)
     "defeat": 35,         # « DÉFAITE » en fin de partie : la réaction du streamer
     "rr": 45,             # points de rang gagnés / perdus (meta.rr : +16, -25)
+    # Bannières de Valorant (ceremony.py) ; « _mate » : un coéquipier (meta.player), la réaction du streamer
+    "clutch_mate": 50,
+    "ace_mate": 55,
+    "team_ace": 65,       # « ACE D'ÉQUIPE » : les 5 ennemis tués par 5 joueurs différents
+    "flawless": 45,       # « SANS FAUTE » : round gagné sans perdre personne
+    "thrifty": 40,        # « ÉCONOME » : round gagné en dépensant bien moins que l'adversaire
 }
 
 KNIFE_BONUS = 55         # kill au couteau : rare et classe, prioritaire (un kill au couteau seul passe devant un 3K)
@@ -41,6 +51,8 @@ MOMENT_TYPES = tuple(BASE_SCORES)
 # Thèmes fournis. Les thèmes perso sont des listes de types cochées par le streamer.
 THEMES: dict[str, dict] = {
     "kills": {"label": "Kills / Aces / Clutchs", "types": ["ace", "multikill", "clutch", "kill", "victory"]},
+    # Les gros moments des coéquipiers (Sky 28/11) : la réaction du streamer devant le clutch ou l'ace de son pote.
+    "reactions": {"label": "Réactions (mates)", "types": ["clutch_mate", "ace_mate", "team_ace", "flawless", "thrifty"]},
     "drole": {"label": "Moments drôles", "types": ["funny_death", "laugh", "scream", "chat_spike", "marker"]},
     "communaute": {"label": "Moments communauté", "types": ["raid", "viewer_peak", "viewer_clip", "chat_spike"]},
     # Pendant les passages « discussion » (Just Chatting de début / fin de live) : rires, cris, chat qui s'emballe,
@@ -50,7 +62,8 @@ THEMES: dict[str, dict] = {
     # Long live : 60 s des meilleurs moments de tous les types, répartis entre les parties (ajouté tout seul).
     "bestof": {"label": "Best-of du live", "target": 60.0, "spread": True,
                "types": ["ace", "clutch", "multikill", "kill", "funny_death", "laugh", "scream", "chat_spike", "raid",
-                         "marker", "viewer_clip", "viewer_peak", "victory", "defeat", "rr"]},
+                         "marker", "viewer_clip", "viewer_peak", "victory", "defeat", "rr", "team_ace",
+                         "clutch_mate", "ace_mate", "flawless"]},
 }
 
 # Vidéo YouTube longue (8 à 15 min, 16:9) : tout ce qui est bien, dans l'ordre du live, Just Chatting du début en
@@ -63,7 +76,10 @@ BESTOF_MIN_DURATION = 45 * 60    # le best-of est ajouté aux lives d'au moins 4
 BESTOF_MIN_MOMENTS = 10          # … qui ont au moins 10 moments
 
 # Types qui n'ont de sens qu'en jeu (pas cherchés hors Valorant).
-VALORANT_ONLY = {"ace", "multikill", "clutch", "kill", "funny_death", "victory", "defeat", "rr"}
+VALORANT_ONLY = {"ace", "multikill", "clutch", "kill", "funny_death", "victory", "defeat", "rr", "clutch_mate",
+                 "ace_mate", "team_ace", "flawless", "thrifty"}
+MATE_TYPES = ("clutch_mate", "ace_mate")
+REACTIONS_MIN = 2                 # le thème « Réactions (mates) » est ajouté tout seul à partir de 2 moments de mates
 
 
 @dataclass

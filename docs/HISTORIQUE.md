@@ -766,3 +766,58 @@ des potes habituels). Il a aussi demandé : et les joueurs qui parlent dans le v
     l'heure du vrai début (`late: true`) : capture audio, F9, Twitch, scènes et journal à partir de là. Une simple
     reconnexion à OBS pendant un enregistrement déjà suivi ne change rien. Moteur : le calage des pistes cherche au bon
     endroit (`sync_track(guess=…)`), et un clip d'avant les pistes prend le son mixé de la vidéo (`render.LATE_TRACKS`).
+
+## 28/11/2026 (après-midi) — améliorations demandées par Sky (« 1 oui 2 oui 3 fait comme pour tiktok 4 oui 5 oui 6 oui »)
+
+Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD d'un pote : Goomsii
+(https://www.twitch.tv/videos/2928418692, 4 h 15, **1280×720 60 i/s**, téléchargée dans `vods/pote-goomsii-2928418692.mp4`).
+
+1. **Têtes détourées toutes seules** (`engine/sklip_engine/cutout.py`) : MODNet (Apache-2.0, ONNX ~25 Mo,
+   Hugging Face `Xenova/modnet`, téléchargé une fois dans le cache Hugging Face comme le modèle des sous-titres).
+   Dans une pièce sombre, MODNet prend aussi la chaise / l'étagère : `bust()` ne garde que la grande tache sûre puis
+   une forme de buste autour de la tête. Photo du streamer jamais touchée : copie dans `Têtes/Détourées auto`
+   (refaite si la photo change), PNG déjà transparent gardé tel quel. **Sans photo**, la miniature détoure la webcam
+   au meilleur moment (`youtube._cut_webcam`). LISEZ-MOI mis à jour (plus besoin de Paint ; la note est réécrite).
+2. **Rires et cris sans piste micro** : ils existaient déjà pour la piste micro Sklip (section 11). Maintenant aussi
+   dans le son de la vidéo (VOD, live d'un pote, Sklip ouvert en retard) : `voice.vocal_moments_from(mixed=True)`,
+   transcription obligatoire, cris ≥ 13 dB, 4 par heure, 6 passages écoutés par heure (~4 min pour 4 h).
+   `voice.json` version 2 : refait à la réanalyse des lives sans piste micro. Goomsii : 6 (« Ah ah ah ah », « Non »…).
+3. **YouTube comme TikTok** : le bouton ouvre `youtube.com/upload` (fenêtre d'envoi de YouTube Studio), dans
+   l'appli « YouTube Studio » ou « YouTube » installée depuis Chrome / Edge si elle existe (pas sur le PC de Sky :
+   l'infobulle explique comment l'installer), sinon dans le navigateur ; on glisse la vidéo et la miniature.
+4. **Analyse plus rapide** : l'image est décodée par la carte graphique (`kill_detect.GPU_DECODE`, d3d11va, RX 6600
+   de Sky ; seules les 4 images / s analysées reviennent) : 30 min de VOD 1080p en 80 s au lieu de 143 s, mêmes
+   détections (0 désaccord sur 15 min). Retour au processeur si ça échoue ; jamais pendant le live (scan-chunk).
+   Le processeur étant libre, le bandeau du haut et les fins de partie sont lus **en même temps** que l'image.
+5. **Clutchs par la bannière de Valorant** (`engine/sklip_engine/ceremony.py`) : à chaque round gagné, la bannière
+   (« CLUTCH », « ACE », « SANS FAUTE », « ÉCONOME », « ACE D'ÉQUIPE », « VICTOIRE »…) lue avec l'OCR de Windows
+   (~2 min, en parallèle). CLUTCH + streamer pas en spectateur → clutch (ajouté s'il manquait) ; round lu sans
+   CLUTCH → le clutch compté est écarté. Live du 28/11 : 7 bannières CLUTCH, toutes de coéquipiers (Sky regardait
+   « bom » — le pseudo est sous la bannière) ; le « clutch » de 0:53:02 (Valorant : VICTOIRE) est écarté.
+   Toujours pas vu de vrai clutch de Sky.
+6. **VOD d'un pote (720p)** — tout se lit à l'échelle. Corrigé grâce à elle :
+   - **Menu d'achat** pris pour l'emblème de kill (ouvert / fermé vite : les cases de compétences au centre en bas) :
+     27 faux kills sur 147, dont 2 dans un « ace ». `killfeed.drop_menu_kills` (grand écran gris foncé : vrais
+     kills ≤ 34 %, menu 54–73 %).
+   - **Kills hors partie** (25 min de match à mort par équipe avant la 1re partie) tous comptés dans le 1er round →
+     « ace » de 54 kills. `rounds_from_scores` : le 1er round d'une partie commence au plus 60 s avant le 1er score
+     lu, le dernier finit 30 s après le dernier (`GAME_LEAD`, `GAME_TAIL`).
+   - **Webcam** collée sous la mini-carte (calme elle aussi) : prise avec. `camdetect._aspect_bonus` (16:9 / 4:3).
+   - Résultat Goomsii : 120 kills, 16 multi-kills, 0 ace / clutch à elle (l'ACE et les 2 CLUTCH lus sont de ses
+     mates), 77 morts, 8 parties, 112 rounds, webcam (0 ; 0,374 ; 0,310 ; 0,315).
+   - Reste : le fil des kills (`weapon_icons`) rate des lignes en 720p (pas utilisé pour trier, seulement couteau).
+
+### 28/11/2026 (soir) — 2e série d'améliorations (réponses de Sky : « 1 oui mais met bien mates derrière… »)
+1. **Moments des mates** : la bannière CLUTCH / ACE d'un coéquipier devient `clutch_mate` / `ace_mate` (avec son
+   pseudo, `meta.player`), libellés « Clutch de bom (mate) », « Ace (mate) », catégorie « Mates » dans la frise.
+   Nouveau thème **« Réactions (mates) »** (`reactions`), ajouté tout seul dès 2 moments de mates. Scores bas
+   (50 / 55) : ils passent après les moments du streamer dans le best-of.
+2. **Autres bannières** : `team_ace` (ACE D'ÉQUIPE), `flawless` (SANS FAUTE), `thrifty` (ÉCONOME) deviennent des
+   moments ; la bannière ACE du streamer confirme son ace (un 4K lu dans le même round devient un ace).
+3. **Pseudo du streamer** : `killfeed.player_name` lit le fil des kills juste après 20 de ses kills (« SkyjoyTGG »
+   18 fois sur 20 ; Goomsii cache son pseudo → « Moi »), en cache `player.json`, dans `session.player`. La zone de
+   la bannière descend jusqu'au pseudo dessous (`ceremony.BOX` 0,10–0,31) : la bannière est à lui si le pseudo
+   correspond, sinon on regarde s'il est en spectateur (`ceremony.is_mine`). Cache `ceremonies-v2.json`.
+4. **Fin d'analyse en parallèle** : relecture des kills, menu d'achat, couteau et pseudo (`analyze._kill_events`)
+   tournent pendant la webcam, la voix et les bannières.
+5. **Miniature** : la webcam d'origine est floutée dans l'image du jeu derrière la tête (plus de tête en double).

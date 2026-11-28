@@ -60,7 +60,7 @@ function ClipCard({ c, onPosted }) {
                   <button className="btn ghost sm" disabled={thumb.busy} onClick={otherFace}
                     title="Refait la miniature avec une autre photo de « Mes têtes »">{thumb.busy ? 'Miniature…' : '🔀 Autre tête'}</button>
                   <button className="btn ghost sm" onClick={() => api.openFacesFolder()}
-                    title="Mets-y des photos détourées de ta tête (rire.png, choc.png…) : la note du dossier explique comment">📁 Mes têtes</button>
+                    title="Mets-y des photos de ta tête (rire.jpg, choc.jpg…) : Sklip enlève le fond tout seul">📁 Mes têtes</button>
                 </div>)}
               {thumb.note && <div className="note">{thumb.note}</div>}
             </div>
@@ -95,7 +95,7 @@ export function Clips({ setPage }) {
           title={apps.tiktok ? "Ouvre l'appli TikTok de ton PC sur la page d'envoi" : 'Ouvre TikTok Studio dans ton navigateur'}>
           Ouvrir TikTok Studio{apps.tiktok ? ' (appli)' : ''}</button>
         <button className="btn" onClick={() => api.openUploadSite('youtube')}
-          title={apps.youtube ? "Ouvre l'appli YouTube Studio de ton PC" : 'Ouvre YouTube Studio dans ton navigateur'}>
+          title={apps.youtube ? "Ouvre l'appli YouTube de ton PC sur la page d'envoi" : "Ouvre la page d'envoi de YouTube Studio dans ton navigateur (pour l'avoir en appli comme TikTok : ouvre studio.youtube.com dans Chrome, ⋮ → Caster, enregistrer et partager → Installer la page en tant qu'application)"}>
           Ouvrir YouTube Studio{apps.youtube ? ' (appli)' : ''}</button>
         <label className="check"><input type="checkbox" checked={hidePosted} onChange={(e) => setHidePosted(e.target.checked)} /> Cacher les clips déjà postés</label>
         <button className="btn ghost sm" onClick={load}>Actualiser</button>

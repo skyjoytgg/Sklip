@@ -102,3 +102,18 @@ def test_clip_couvre_tout_le_multikill():
     [m] = group_kills([20, 31], rs)
     [c] = moments_to_clips([m])
     assert (c.start, c.end) == (14.0, 36.0)      # 6 s avant le 1er kill, 5 s après le dernier
+
+
+def test_kills_hors_partie_pas_dans_un_round():
+    """Goomsii (28/11) : 25 min de match à mort par équipe (pas de score de rounds) avant la 1re partie. Avant, ces
+    kills comptaient tous dans le 1er round (« ace » de 54 kills)."""
+    t = np.arange(0, 3000, 4.0)
+    s = [(None, None)] * len(t)
+    for i, x in enumerate(t):
+        if 1800 <= x < 1900: s[i] = (0, 0)
+        elif 1900 <= x < 2000: s[i] = (1, 0)
+        elif 2000 <= x < 2100: s[i] = (1, 1)
+    rs = rounds_from_scores(t, s)
+    assert [(r.number, r.start, r.end) for r in rs] == [(1, 1740.0, 1900.0), (2, 1900.0, 2000.0), (3, 2000.0, 2126.0)]
+    ms = group_kills([100.0, 200.0, 300.0, 400.0, 500.0, 1850.0, 2500.0], rs)
+    assert [m.type for m in ms] == ["kill"] * 7

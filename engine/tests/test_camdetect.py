@@ -54,3 +54,22 @@ def test_autres_scenes_ignorees():
     times = pick_times(3600, in_game=[100, 200])
     assert min(times) == pytest.approx(180) and max(times) == pytest.approx(3420)
 
+
+
+def test_webcam_collee_a_la_mini_carte():
+    """Goomsii (28/11) : la mini-carte (calme elle aussi) juste au-dessus de la webcam ; on veut la webcam seule."""
+    cam = (0.0, 0.37, 0.31, 0.32)
+    fr = _frames(cam)
+    rng = np.random.default_rng(7)
+    maps = [np.repeat(np.repeat(rng.integers(20, 160, (H // 5, W // 5)).astype(np.uint8), 5, 0), 5, 1)
+            for _ in range(5)]                                            # une carte par partie (Lotus, Bind…)
+    y0, y1, x1 = int(0.08 * H), int(0.37 * H), int(0.31 * W)
+    for i, f in enumerate(fr):
+        f[y0:y1, :x1] = maps[i % 5][y0:y1, :x1]                          # la carte de la partie…
+        px, py = int(rng.integers(5, x1 - 5)), int(rng.integers(y0 + 5, y1 - 5))
+        f[py - 2:py + 2, px - 2:px + 2] = 250                            # … avec un joueur qui bouge
+    gx, gy = edge_maps(fr)
+    r = find_cam_rect(change_map(fr), gx, gy)
+    assert r is not None
+    for k, v in zip("xywh", cam):
+        assert r[k] == pytest.approx(v, abs=0.02), (k, r)

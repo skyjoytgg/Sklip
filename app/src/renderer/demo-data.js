@@ -15,6 +15,12 @@ export const MOMENT_INFO = {
   victory: { label: 'win', color: '#2ee6a8' },
   defeat: { label: 'loose', color: '#ff4655' },
   rr: { label: 'rr', color: '#e2e8f0' },
+  // Bannières de Valorant ; « (mate) » : le clutch / l'ace d'un coéquipier (Sky : pour faire la différence).
+  clutch_mate: { label: 'Clutch (mate)', color: '#7dd3fc' },
+  ace_mate: { label: 'Ace (mate)', color: '#fde68a' },
+  team_ace: { label: 'Ace d’équipe', color: '#facc15' },
+  flawless: { label: 'Sans faute', color: '#5eead4' },
+  thrifty: { label: 'Économe', color: '#bef264' },
 };
 
 export const DEMO_SESSION = {

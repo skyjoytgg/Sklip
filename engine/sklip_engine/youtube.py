@@ -333,7 +333,16 @@ OUTRO_DUR = 15.0                     # D : la place des écrans de fin YouTube (
 
 LABELS = {"ace": "ACE", "kill": "KILL", "funny_death": "OUPS…", "laugh": "MDR", "scream": "AAAAH",
           "chat_spike": "LE CHAT S'EMBALLE", "raid": "RAID !", "viewer_peak": "LES VIEWERS DÉBARQUENT",
-          "viewer_clip": "CLIPPÉ PAR LE CHAT", "marker": "MOMENT FORT", "victory": "VICTOIRE", "defeat": "DÉFAITE"}
+          "viewer_clip": "CLIPPÉ PAR LE CHAT", "marker": "MOMENT FORT", "victory": "VICTOIRE", "defeat": "DÉFAITE",
+          "team_ace": "ACE D'ÉQUIPE", "flawless": "SANS FAUTE", "thrifty": "ÉCONOME", "clutch_mate": "CLUTCH DU MATE",
+          "ace_mate": "ACE DU MATE"}
+
+
+def mate_text(t: str, meta: dict) -> str:
+    """« CLUTCH DE BOM » / « ACE DE BOM » (ou « CLUTCH DU MATE » sans pseudo lu)."""
+    name = (meta.get("player") or "").strip()
+    word = "CLUTCH" if t == "clutch_mate" else "ACE"
+    return f"{word} DE {name.upper()}" if name else LABELS[t]
 
 
 def _score(m) -> float:
@@ -358,6 +367,8 @@ def card_text(moments: list) -> tuple[str, str]:
         main = f"{LABELS[t]} {meta['score']}"
     elif t == "clutch":
         main = f"CLUTCH 1V{meta['vs']}" if meta.get("vs") else "CLUTCH"
+    elif t in ("clutch_mate", "ace_mate"):
+        main = mate_text(t, meta)
     else:
         main = LABELS.get(t, "MOMENT FORT")
     rnd = next((_get(m, "meta", {}).get("round") for m in moments if (_get(m, "meta") or {}).get("round")), None)
@@ -501,7 +512,8 @@ def reaction_zooms(moments: list, start: float, end: float) -> list[tuple[float,
         if typ in REACT:
             a, b = REACT[typ]
             spans.append((t + a, t + b))
-        elif typ in ("ace", "clutch", "victory") or (typ == "multikill" and int(meta.get("count", 2)) >= 3):
+        elif typ in ("ace", "clutch", "victory", "clutch_mate", "ace_mate", "team_ace") or (
+                typ == "multikill" and int(meta.get("count", 2)) >= 3):
             k = max([float(x) for x in meta.get("kills") or []] or [t])
             spans.append((k + AFTER_BIG[0], k + AFTER_BIG[1]))
     dur = end - start
@@ -621,8 +633,9 @@ def description_text(post: dict | None, chaps: list[tuple[float, str]], channel:
 
 # ---------- E : miniature avec la tête du streamer ----------
 # Bibliothèque « Têtes » (Documents/Sklip/Têtes, créée par l'appli avec sa note : app/src/main/faces.js).
-MOODS = {"rire": ("laugh", "funny_death", "scream"), "choc": ("ace", "clutch", "multikill"),
-         "content": ("victory",), "rage": ("defeat",)}
+MOODS = {"rire": ("laugh", "funny_death", "scream"),
+         "choc": ("ace", "clutch", "multikill", "clutch_mate", "ace_mate", "team_ace"),
+         "content": ("victory", "flawless", "thrifty"), "rage": ("defeat",)}
 FACE_EXT = (".png", ".webp", ".jpg", ".jpeg")
 
 
@@ -673,9 +686,42 @@ def thumb_lines(clips: list, partie: bool = False) -> tuple[str, str]:
         return f"CLUTCH 1V{meta['vs']}", "IMPOSSIBLE ?!"
     if t == "multikill" and int(meta.get("count", 2)) >= 3:
         return f"{int(meta['count'])} KILLS", "EN UN ROUND ?!"
+    if t in ("clutch_mate", "ace_mate"):
+        return "MON MATE", ("A CLUTCH ÇA ?!" if t == "clutch_mate" else "A FAIT UN ACE ?!")
     if t in ("laugh", "funny_death"):
         return "J'AI PAS", "TENU…"
     return ("LA PARTIE", "LA PLUS FOLLE ?!") if partie else ("LE BEST-OF", "DU LIVE ?!")
+
+
+def _cut_face(path: str) -> str | None:
+    """La photo détourée automatiquement (cutout.py) ; None si le détourage n'a pas marché."""
+    try:
+        from .cutout import cutout_file
+        return cutout_file(path)
+    except Exception:
+        return None
+
+
+def _cut_webcam(spec, at: float, tmp_dir: str) -> str | None:
+    """La webcam à l'instant `at`, détourée, en PNG ; None si on n'y arrive pas (la miniature garde alors la
+    webcam dans un cadre violet)."""
+    import subprocess
+    c = spec.cam
+    raw = os.path.join(tmp_dir, "thumb_cam.png")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{at:.3f}", "-i", spec.video, "-frames:v", "1",
+                        "-vf", f"crop=iw*{c.w:.4f}:ih*{c.h:.4f}:iw*{c.x:.4f}:ih*{c.y:.4f}", raw], capture_output=True)
+    if r.returncode != 0 or not os.path.exists(raw):
+        return None
+    return _cut_face_to(raw, tmp_dir)
+
+
+def _cut_face_to(path: str, cache_dir: str) -> str | None:
+    try:
+        from .cutout import cutout_file
+        out = cutout_file(path, cache_dir)
+        return out if out and out != path else None
+    except Exception:
+        return None
 
 
 def thumbnail(spec, out: str, ass_dir: str, face: str | None = None, lines: tuple[str, str] | None = None,
@@ -707,20 +753,35 @@ def thumbnail(spec, out: str, ass_dir: str, face: str | None = None, lines: tupl
     bg = ("scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,eq=contrast=1.12:saturation=1.35,"
           "unsharp=5:5:0.8,vignette=PI/5")
     cmd = ["ffmpeg", "-v", "error", "-y", "-ss", f"{at:.3f}", "-i", spec.video]
+    face_h = 680
+    if face and os.path.exists(face):
+        face = _cut_face(face) or face
+    elif spec.cam is not None:
+        # Pas de photo dans « Mes têtes » : la webcam à ce moment-là, détourée (sinon la webcam en cadre violet).
+        face = _cut_webcam(spec, at, ass_dir)
+        face_h = 540
+    # Sky (28/11) : la webcam d'origine reste visible dans l'image du jeu, en double avec la tête → floutée.
+    c = spec.cam
+    cam_box = f"crop=iw*{c.w:.4f}:ih*{c.h:.4f}:iw*{c.x:.4f}:ih*{c.y:.4f}" if c is not None else ""
+    framed = not (face and os.path.exists(face)) and c is not None      # webcam en cadre violet (sans tête)
+    if c is not None:
+        fc0 = (f"[0:v]split={3 if framed else 2}[s0][s1]{'[raw]' if framed else ''};"
+               f"[s1]{cam_box},boxblur=20:3,eq=brightness=-0.06[cb];[s0][cb]overlay=W*{c.x:.4f}:H*{c.y:.4f}[src];")
+    else:
+        fc0 = "[0:v]null[src];"
     if face and os.path.exists(face):
         # Photo détourée : grande, en bas à droite, avec un halo violet derrière.
         cmd += ["-i", face]
-        fc = (f"[0:v]{bg}[bg];[1:v]format=rgba,scale=-2:680[f];[f]split[f1][f2];"
+        fc = (f"[src]{bg}[bg];[1:v]format=rgba,scale=-2:{face_h}:flags=lanczos,unsharp=5:5:0.6[f];[f]split[f1][f2];"
               "[f2]lutrgb=r=145:g=70:b=255,boxblur=18:2[glow];"
               "[bg][glow]overlay=W-w-10:H-h+20[b1];[b1][f1]overlay=W-w-20:H-h[c]")
-    elif spec.cam is not None:
-        c = spec.cam
-        fc = (f"[0:v]split[a][b];[a]{bg}[bg];[b]crop=iw*{c.w:.4f}:ih*{c.h:.4f}:iw*{c.x:.4f}:ih*{c.y:.4f},"
+    elif framed:
+        fc = (f"[src]{bg}[bg];[raw]{cam_box},"
               "scale=-2:430,eq=saturation=1.2,pad=iw+16:ih+16:8:8:color=0x9146FF[f];"
               "[bg][f]overlay=W-w-30:H-h-30[c]")
     else:
-        fc = f"[0:v]{bg}[c]"
-    fc += f";[c]{ass_filter(ass_file)}[v]"
+        fc = f"[src]{bg}[c]"
+    fc = fc0 + fc + f";[c]{ass_filter(ass_file)}[v]"
     r = subprocess.run(cmd + ["-frames:v", "1", "-filter_complex", fc, "-map", "[v]", "-q:v", "2", out],
                        capture_output=True, text=True)
     return out if r.returncode == 0 and os.path.exists(out) else None

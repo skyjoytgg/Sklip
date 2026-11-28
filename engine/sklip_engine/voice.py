@@ -171,11 +171,12 @@ def _clean(words: list[str]) -> list[str]:
     return [w.strip(" .,!?…'\"-") for w in words if w.strip(" .,!?…'\"-")]
 
 
-def classify(words: list[str], duration: float, rhythmic: float = 0.0) -> str | None:
-    """Ce qu'on a entendu, d'après la transcription : « laugh », « scream » (exclamation courte) ou None (on parle)."""
+def classify(words: list[str], duration: float, rhythmic: float = 0.0, mixed: bool = False) -> str | None:
+    """Ce qu'on a entendu, d'après la transcription : « laugh », « scream » (exclamation courte) ou None (on parle).
+    `mixed` : son de la vidéo (jeu + voix mélangés) : un passage sans mot reconnu n'est pas compté comme un rire."""
     w = _clean(words)
     if not w:
-        return "laugh" if rhythmic >= 0.7 else None      # rien de reconnu : rire seulement si très rythmé
+        return "laugh" if rhythmic >= 0.7 and not mixed else None   # rien de reconnu : rire seulement si très rythmé
     if is_laugh_text(w):
         return "laugh"
     if len(w) <= 7 and len(w) / max(duration, 0.5) <= 4.5 and any(EXCLAIM.match(x) for x in w):
@@ -197,17 +198,29 @@ def vocal_moments(x: np.ndarray, rate: int = RATE, confirm=None) -> list[dict]:
                               (lambda spans: confirm(x, rate, spans)) if confirm else None)
 
 
-def vocal_moments_from(db: np.ndarray, v: np.ndarray, seconds: float, confirm=None) -> list[dict]:
+MIXED_PER_HOUR = 4          # son de la vidéo (pas de piste micro) : moins de rires / cris gardés, les plus sûrs
+MIXED_SCREAM_DB = 13.0
+MIXED_LISTEN_PER_HOUR = 6   # passages transcrits par heure et par sorte (15 : 10 min de plus sur 4 h de VOD)
+
+
+def vocal_moments_from(db: np.ndarray, v: np.ndarray, seconds: float, confirm=None, mixed: bool = False) -> list[dict]:
     """Comme vocal_moments, à partir des mesures déjà faites (volume + voix, une trame toutes les 25 ms).
-    `confirm([(début, fin)…])` → mots entendus dans chaque passage."""
+    `confirm([(début, fin)…])` → mots entendus dans chaque passage.
+    `mixed` : le son de la vidéo (VOD, live d'un pote, Sklip ouvert en retard) où la voix est mélangée au jeu,
+    aux voix des agents et au vocal des mates : plus strict (transcription obligatoire, cris plus forts, moins par heure)."""
+    if mixed and confirm is None:
+        return []
     if db.size == 0:
         return []
     floor = float(np.percentile(db, 10))
     active = db[(v > VOICED) & (db > floor + 15)]               # trames de voix (pas les tirs, pas le silence)
     level = float(np.median(active)) if active.size >= 40 else speech_level(db)[1]
     hours = max(1.0, seconds / 3600)
-    keep, listen = int(PER_HOUR * hours), int(CANDIDATES_PER_HOUR * hours)
+    keep = int((MIXED_PER_HOUR if mixed else PER_HOUR) * hours)
+    listen = int((MIXED_LISTEN_PER_HOUR if mixed else CANDIDATES_PER_HOUR) * hours)
     loud = sorted(find_screams(db, level, v), key=lambda m: -m["excess"])
+    if mixed:
+        loud = [m for m in loud if m["excess"] >= MIXED_SCREAM_DB]
     env = np.where(v > VOICED, np.clip(db, floor, None), floor)
     for m in loud:                                       # un éclat de rire est fort ET rythmé : on mesure aussi le rythme
         i = int(m["start"] / HOP)
@@ -227,7 +240,7 @@ def vocal_moments_from(db: np.ndarray, v: np.ndarray, seconds: float, confirm=No
             todo.append((kind, c))
     heard = confirm([(c["start"], c["end"]) for _, c in todo])   # une seule transcription pour tout
     for (kind, c), words in zip(todo, heard):
-        t = classify(words, c["end"] - c["start"], c.get("regularity", 0.0))
+        t = classify(words, c["end"] - c["start"], c.get("regularity", 0.0), mixed=mixed)
         if t == "scream" and kind == "rhythm":
             t = None                                     # parler vite n'est pas crier
         if t and len(found[t]) < keep:
@@ -311,7 +324,7 @@ def speech_spans(db: np.ndarray, v: np.ndarray, min_len: float = 0.25, gap: floa
 
 
 def detect_in_track(path: str, offset: float = 0.0, start: float = 0.0, duration: float | None = None,
-                    use_transcription: bool = True, progress=None, features=None) -> list[dict]:
+                    use_transcription: bool = True, progress=None, features=None, mixed: bool = False) -> list[dict]:
     """Rires et cris d'une piste micro Sklip. Temps renvoyés dans le temps de la VIDÉO
     (vidéo(t) = piste(t - offset), voir audio_sync). `features` = (db, voix) déjà mesurés (track_features)."""
     from .audio_sync import load_audio
@@ -320,7 +333,7 @@ def detect_in_track(path: str, offset: float = 0.0, start: float = 0.0, duration
     db, v = features if features is not None else track_features(path, start, duration)
     fetch = lambda a, b: load_audio(path, rate=RATE, start=start + a, duration=b - a)
     found = vocal_moments_from(db, v, len(db) * HOP, (lambda spans: whisper_spans(fetch, spans))
-                               if use_transcription else None)
+                               if use_transcription else None, mixed=mixed)
     for m in found:
         m["start"] = round(m["start"] + start + offset, 2)
         m["end"] = round(m["end"] + start + offset, 2)

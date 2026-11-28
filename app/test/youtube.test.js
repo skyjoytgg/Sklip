@@ -64,7 +64,10 @@ test('mes têtes : dossier créé avec sa note, photos listées', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sklip-faces-'));
   assert.deepStrictEqual(faces.list(root), []);
   const d = faces.ensureDir(root);
-  assert.ok(fs.readFileSync(path.join(d, 'LISEZ-MOI.txt'), 'utf8').includes('Supprimer l'));
+  assert.ok(fs.readFileSync(path.join(d, 'LISEZ-MOI.txt'), 'utf8').includes('Détourées auto'));
+  fs.writeFileSync(path.join(d, 'LISEZ-MOI.txt'), 'ancienne note');          // note d'une ancienne version : remise à jour
+  faces.ensureDir(root);
+  assert.strictEqual(fs.readFileSync(path.join(d, 'LISEZ-MOI.txt'), 'utf8'), faces.README);
   fs.writeFileSync(path.join(d, 'rire.png'), 'x'); fs.writeFileSync(path.join(d, 'choc.PNG'), 'x');
   assert.deepStrictEqual(faces.list(root), ['choc.PNG', 'rire.png']);
 });

@@ -2,7 +2,7 @@
 // un autre drôle / discussion, et un plus long Best-of »). Par défaut 1 min, Best-of 5 min.
 import { DURATIONS, THEMES, durationLabel } from './constants.js';
 
-export const DEFAULT_THEME_DURATIONS = { kills: 60, drole: 60, communaute: 60, discussion: 60, bestof: 300 };
+export const DEFAULT_THEME_DURATIONS = { kills: 60, reactions: 60, drole: 60, communaute: 60, discussion: 60, bestof: 300 };
 
 export const themeDuration = (settings, th) =>
   ((settings.themeDurations || {})[th]) || DEFAULT_THEME_DURATIONS[th] || settings.targetDuration || 60;
@@ -51,6 +51,6 @@ export function ThemeDurations({ settings, set }) {
 
 /** Résumé pour l'accueil : « Kills 1 min · Best-of 5 min ». */
 export function durationsSummary(settings) {
-  const short = { kills: 'Kills', drole: 'Drôle', communaute: 'Commu', discussion: 'Discussion', bestof: 'Best-of', youtube: 'YouTube', youtube_partie: 'YouTube (une partie)' };
+  const short = { kills: 'Kills', reactions: 'Réactions', drole: 'Drôle', communaute: 'Commu', discussion: 'Discussion', bestof: 'Best-of', youtube: 'YouTube', youtube_partie: 'YouTube (une partie)' };
   return (settings.themes || []).map((th) => `${short[th] || th} ${th === 'youtube' ? '8–15 min' : th === 'youtube_partie' ? 'auto' : durationLabel(themeDuration(settings, th))}`).join(' · ');
 }

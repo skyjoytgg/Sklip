@@ -30,6 +30,7 @@ def _stats(moments: list[Moment], deaths: list[float], rounds, duration: float, 
         games.setdefault(r.game, []).append(r)
     in_game = sum(max(r.end for r in rs) - min(r.start for r in rs) for rs in games.values())
     return {"kills": kills, "multikills": count("multikill"), "aces": count("ace"), "clutchs": count("clutch"),
+            "moments_mates": count("clutch_mate") + count("ace_mate"),
             "morts": len(deaths), "pics_chat": count("chat_spike"), "clips_viewers": count("viewer_clip"),
             "marqueurs": count("marker"), "parties": len(games), "rounds": len(rounds),
             "duree_stream": round(duration), "duree_valorant": round(in_game),
@@ -71,6 +72,47 @@ def _endgames(video: str, cache: str, duration: float, partial_scans) -> list[di
     return endgames
 
 
+def _kill_events(video: str, scan, cache: str):
+    """Kills du streamer, prêts : (événements, kills au couteau, pseudo du streamer ou None)."""
+    events = refine_kills(video, find_kills(scan))     # kills très rapprochés : relecture fine de l'emblème
+    from .killfeed import confirm_kills, drop_menu_kills, knife_kills, player_name
+    try:                                                 # emblèmes pâles confirmés par le fil des kills
+        events = sorted(events + confirm_kills(video, weak_kill_candidates(scan, events)), key=lambda e: e.t)
+    except Exception:
+        pass
+    events = drop_menu_kills(video, events)            # menu d'achat ouvert / fermé : pas un kill
+    knives = knife_kills(video, events)
+    path = os.path.join(cache, "player.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            player = json.load(f).get("name")
+    else:
+        try:
+            player = player_name(video, [e.t for e in events if not e.spectating])
+        except Exception:
+            player = None
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"name": player}, f, ensure_ascii=False)
+    return events, knives, player
+
+
+VOICE_VERSION = 2               # voice.json : refait si plus ancien (voir analyze_stream, étape 3 bis)
+
+
+def _ceremonies(video: str, cache: str, rounds) -> list[dict] | None:
+    """Bannières de fin de round (ceremony.py), gardées en cache. None si la lecture de texte manque."""
+    path = os.path.join(cache, "ceremonies-v2.json")    # v2 : avec le pseudo sous la bannière
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    from .ceremony import scan_ceremonies
+    found = scan_ceremonies(video, rounds)
+    if found is not None:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(found, f, ensure_ascii=False)
+    return found
+
+
 def _rescue_endgames(video: str, cache: str, hud, rounds, endgames: list[dict]) -> list[dict]:
     """Bannières VICTOIRE / DÉFAITE trop courtes pour la passe rapide : relues à chaque fin de partie. Gardé en cache."""
     rescue_file = os.path.join(cache, "endgame-rescue.json")
@@ -105,6 +147,16 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
     os.makedirs(cache, exist_ok=True)
     _, _, duration = _probe(video)
 
+    # Lus pendant que l'image est analysée (la carte graphique la décode, le processeur a de la place) :
+    # le bandeau du haut (score, joueurs en vie) et les fins de partie (VICTOIRE / DÉFAITE / RR).
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(max_workers=4)
+    hud_file = os.path.join(cache, "hud.npz")
+    if hud is None and os.path.exists(hud_file):
+        hud = Hud.load(hud_file)
+    hud_job = pool.submit(read_hud, video) if hud is None else None
+    endgame_job = pool.submit(_endgames, video, cache, duration, partial_scans)
+
     # 1. L'image : emblème de kill + mode spectateur (le plus long, gardé en cache).
     scan_file = os.path.join(cache, "scan.npz")
     if scan is None and os.path.exists(scan_file):
@@ -112,27 +164,23 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
     if scan is None and partial_scans:
         # Analyse pendant le live : la plus grande partie est déjà mesurée, on ne lit que la fin.
         done = Scan.concat([Scan.load(p) for p in partial_scans if os.path.exists(p)])
-        rest = scan_video(video, start=done.end, duration=max(0.0, duration - done.end),
+        rest = scan_video(video, start=done.end, duration=max(0.0, duration - done.end), gpu=True,
                           progress=lambda f, m: report(0.02 + 0.83 * f, m)) if duration - done.end > 1 else None
         scan = Scan.concat([done] + ([rest] if rest is not None else []))
         scan.save(scan_file)
     if scan is None:
-        scan = scan_video(video, progress=lambda f, m: report(0.02 + 0.83 * f, m))
+        scan = scan_video(video, gpu=True, progress=lambda f, m: report(0.02 + 0.83 * f, m))   # carte graphique si possible
         scan.save(scan_file)
-    # Fins de partie (VICTOIRE / DÉFAITE / RR) lues en parallèle des étapes suivantes : elles ne lisent que
-    # quelques images et la lecture de texte, le processeur a de la place (gain ~2 min sur un live de 3 h).
-    from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(max_workers=1)
-    endgame_job = pool.submit(_endgames, video, cache, duration, partial_scans)
+    # Les kills (relecture fine, menu d'achat, couteau) et le pseudo du streamer : en parallèle de la suite.
+    kills_job = pool.submit(_kill_events, video, scan, cache)
 
-    # 2. Le bandeau du haut : score (rounds, parties) et joueurs en vie (clutchs).
+    # 2. Le bandeau du haut : score (rounds, parties) et joueurs en vie (clutchs), lu en même temps que l'image.
     report(0.86, "Lecture du score et des joueurs en vie")
-    hud_file = os.path.join(cache, "hud.npz")
-    if hud is None and os.path.exists(hud_file):
-        hud = Hud.load(hud_file)
-    if hud is None:
-        hud = read_hud(video)
+    if hud_job is not None:
+        hud = hud_job.result()
         hud.save(hud_file)
+    # Bannières de fin de round (« CLUTCH »…) : lues elles aussi en parallèle (~2 min pour 130 rounds).
+    ceremony_job = pool.submit(_ceremonies, video, cache, rounds_from_scores(hud.t, hud.scores))
 
     # 2 bis. La webcam du streamer : trouvée toute seule (réglable à la main dans l'éditeur).
     cam_file = os.path.join(cache, "cam.json")
@@ -162,9 +210,14 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
     # un clip au milieu d'une phrase), et ses rires et cris (piste micro seulement). Gardé en cache.
     voice_file = os.path.join(cache, "voice.json")
     vocal, speech = [], []
+    cached = None
     if os.path.exists(voice_file):
         with open(voice_file, encoding="utf-8") as f:
             cached = json.load(f)
+        # Version 2 (28/11) : rires et cris cherchés aussi dans le son de la vidéo quand il n'y a pas de piste micro.
+        if cached.get("v", 1) < VOICE_VERSION and not tracks.get("mic"):
+            cached = None
+    if cached is not None:
         vocal, speech = cached.get("found", []), cached.get("speech", [])
     else:
         from .voice import detect_in_track, speech_spans, track_features
@@ -174,11 +227,11 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
             src, off = (mic["path"], mic["offset"]) if mic else (video, 0.0)
             feats = track_features(src)
             speech = [(round(a + off, 2), round(b + off, 2)) for a, b in speech_spans(*feats)]
-            if mic:
-                report(0.958, "Écoute des rires et des cris")
-                vocal = detect_in_track(mic["path"], offset=off, features=feats)
+            report(0.958, "Écoute des rires et des cris")
+            # Sans piste micro (VOD, live d'un pote) : dans le son de la vidéo, en plus strict (voice.py, mixed).
+            vocal = detect_in_track(src, offset=off, features=feats, mixed=not mic)
             with open(voice_file, "w", encoding="utf-8") as f:
-                json.dump({"found": vocal, "speech": speech}, f, ensure_ascii=False)
+                json.dump({"v": VOICE_VERSION, "found": vocal, "speech": speech}, f, ensure_ascii=False)
         except Exception:
             vocal, speech = [], []             # piste illisible : on continue sans
 
@@ -188,23 +241,23 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
         endgames = endgame_job.result()
     except Exception:
         endgames = []
-    pool.shutdown(wait=False)
-
-    report(0.96, "Choix des meilleurs moments")
-    events = refine_kills(video, find_kills(scan))     # kills très rapprochés : relecture fine de l'emblème
-    from .killfeed import confirm_kills
-    try:                                                 # emblèmes pâles confirmés par le fil des kills
-        events = sorted(events + confirm_kills(video, weak_kill_candidates(scan, events)), key=lambda e: e.t)
-    except Exception:
-        pass
-    kill_times = [round(e.t, 2) for e in events if not e.spectating]
-    deaths = [round(d, 2) for d in find_deaths(scan)]
     rounds = rounds_from_scores(hud.t, hud.scores)
     endgames = _rescue_endgames(video, cache, hud, rounds, endgames)
-    report(0.965, "Recherche des kills au couteau")
-    from .killfeed import knife_kills
-    knives = knife_kills(video, events)
-    moments = group_kills(kill_times, rounds, knives) + find_clutches(hud, rounds, kill_times, alive_checker(scan))
+    report(0.96, "Choix des meilleurs moments")
+    events, knives, player = kills_job.result()
+    pool.shutdown(wait=False)
+    kill_times = [round(e.t, 2) for e in events if not e.spectating]
+    deaths = [round(d, 2) for d in find_deaths(scan)]
+    is_alive = alive_checker(scan)
+    try:
+        ceremonies = ceremony_job.result()
+    except Exception:
+        ceremonies = None
+    from .ceremony import apply_ceremonies, ceremony_moments
+    clutches = apply_ceremonies(find_clutches(hud, rounds, kill_times, is_alive), ceremonies, rounds, hud, is_alive,
+                                player)
+    moments = ceremony_moments(group_kills(kill_times, rounds, knives) + clutches, ceremonies, rounds, hud, is_alive,
+                               player)
     for m in extra_moments or []:     # Twitch (raids, chat, clips, peak) et marqueurs, déjà en temps de la vidéo
         if m.get("type") in BASE_SCORES and 0 <= float(m["t"]) <= duration:
             moments.append(Moment(m["type"], float(m["t"]), m.get("score"), m.get("meta", {})))
@@ -231,6 +284,9 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
         themes = themes + ["youtube"]          # vidéo YouTube 8–15 min (Sky 28/11 : exportée toute seule elle aussi)
     if "youtube_partie" not in themes and "youtube" in themes and rounds:
         themes = themes + ["youtube_partie"]   # … et « une partie » racontée round par round (Sky 28/11)
+    from .moments import MATE_TYPES, REACTIONS_MIN
+    if "reactions" not in themes and sum(m.type in MATE_TYPES for m in moments) >= REACTIONS_MIN:
+        themes = themes + ["reactions"]        # les clutchs / aces des mates et la réaction du streamer
 
     def theme_moments(th):
         # Thème lié à un type de scène (« Discussion ») : seulement les moments de ces passages.
@@ -329,6 +385,7 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
         "duration": round(duration, 2), "target": max(targets.values()), "targets": targets, "themes": themes,
         "moments": [m.to_dict() for m in moments], "clips": clips, "deaths": deaths, "stats": stats,
         "spectated_kills": sum(e.spectating for e in events), "tracks": tracks, "cam_detected": cam,
+        "player": player,                     # pseudo du streamer lu dans le fil des kills (« Moi » s'il le cache)
         "chat": chat,                         # messages du chat (temps de la vidéo), pour les bulles
         "game_chat": game_chat,               # chat écrit du jeu déjà lu : {spans (passages lus), messages}
         "speech": speech,                     # quand le streamer parle : l'éditeur s'en sert pour ajuster les bords

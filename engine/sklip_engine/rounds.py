@@ -189,19 +189,36 @@ def rounds_from_scores(t: np.ndarray, scores: list[tuple[int | None, int | None]
             run_val, run_t, run_n = ab, ti, 1
         if run_n == stable and (not confirmed or sum(confirmed[-1][1]) != sum(ab)):
             confirmed.append((run_t, ab))
+    # Dernière lecture de chaque score confirmé : une partie s'arrête peu après son dernier score lu.
+    last_seen = []
+    for k, (ti, ab) in enumerate(confirmed):
+        nxt = confirmed[k + 1][0] if k + 1 < len(confirmed) else float("inf")
+        last_seen.append(max((x for x, v in valid if ti <= x < nxt and v == ab), default=ti))
     rounds: list[Round] = []
     game = -1
     for k, (ti, (a, b)) in enumerate(confirmed):
-        if k == 0 or a + b < sum(confirmed[k - 1][1]):
+        first = k == 0 or a + b < sum(confirmed[k - 1][1])
+        if first:
             game += 1
+        last = k + 1 == len(confirmed) or sum(confirmed[k + 1][1]) < a + b
         end = confirmed[k + 1][0] if k + 1 < len(confirmed) else float(t[-1]) if len(t) else ti
+        if last:
+            # Entre deux parties (menus, match à mort par équipe sans rounds…) : hors de tout round. Sinon tous les
+            # kills de ce passage comptaient dans le dernier round (Goomsii 28/11 : un « ace » de 54 kills).
+            end = min(end, last_seen[k] + GAME_TAIL)
+        start = ti
+        if first:
+            before = last_seen[k - 1] if k else (float(t[0]) if len(t) else ti)
+            start = max(before, ti - GAME_LEAD)
         won = None
         if k + 1 < len(confirmed) and sum(confirmed[k + 1][1]) == a + b + 1:
             won = confirmed[k + 1][1][0] == a + 1        # notre score (à gauche) a augmenté
-        rounds.append(Round(game=game, number=a + b + 1, start=ti, end=end, won=won))
-    if rounds:
-        rounds[0].start = float(t[0])
+        rounds.append(Round(game=game, number=a + b + 1, start=start, end=end, won=won))
     return rounds
+
+
+GAME_LEAD = 60.0     # s : le premier round d'une partie commence au plus 1 min avant la 1re lecture du score
+GAME_TAIL = 30.0     # s : le dernier round finit au plus 30 s après la dernière lecture du score
 
 
 CLUTCH_MAX_SPAN = 30.0     # un clip de clutch ne remonte pas plus de 30 s avant son dernier moment

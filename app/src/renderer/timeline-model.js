@@ -7,6 +7,7 @@ const CATEGORIES = [
   { id: 'multikill', label: 'Multi-kills', color: '#ff8a3d', types: ['multikill'] },
   { id: 'ace', label: 'Aces', color: '#ffc400', types: ['ace'] },
   { id: 'clutch', label: 'Clutchs', color: '#22d3ee', types: ['clutch'] },
+  { id: 'mates', label: 'Mates', color: '#7dd3fc', types: ['clutch_mate', 'ace_mate', 'team_ace', 'flawless', 'thrifty'] },
   { id: 'funny_death', label: 'Morts drôles', color: '#ff5fa2', types: ['funny_death'] },
   { id: 'laugh', label: 'Rires', color: '#ff7ab8', types: ['laugh'] },
   { id: 'scream', label: 'Cris', color: '#fb7185', types: ['scream'] },
@@ -66,6 +67,7 @@ function journalBands(journal, duration) {
 const MOMENT_LABELS = {
   kill: 'Kill', multikill: 'Multi-kill', ace: 'Ace', clutch: 'Clutch', funny_death: 'Mort drôle', laugh: 'Rire',
   scream: 'Cri', marker: 'Marqueur', chat_spike: 'Pic de chat', raid: 'Raid', viewer_peak: 'Peak de viewers', viewer_clip: 'Clip d’un viewer',
+  clutch_mate: 'Clutch (mate)', ace_mate: 'Ace (mate)', team_ace: 'Ace d’équipe', flawless: 'Sans faute', thrifty: 'Économe',
 };
 
 const TYPE_TO_CAT = {};
@@ -79,6 +81,7 @@ function momentLabel(m) {
   if (m.type === 'multikill' && meta.count) return `${base} ×${meta.count}`;
   if (m.type === 'raid' && (meta.channel || meta.from)) return `Raid de ${meta.channel || meta.from}`;
   if ((m.type === 'laugh' || m.type === 'scream') && meta.text) return `${base} : « ${meta.text} »`;
+  if ((m.type === 'clutch_mate' || m.type === 'ace_mate') && meta.player) return `${m.type === 'clutch_mate' ? 'Clutch' : 'Ace'} de ${meta.player} (mate)`;
   return base;
 }
 

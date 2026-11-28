@@ -7,7 +7,8 @@ const path = require('node:path');
 
 const SITES = {
   tiktok: { url: 'https://www.tiktok.com/tiktokstudio/upload', names: [/^tiktok studio$/i, /^tiktok$/i] },
-  youtube: { url: 'https://studio.youtube.com', names: [/^youtube studio$/i] },
+  // youtube.com/upload ouvre directement la fenêtre d'envoi de YouTube Studio (sur la bonne chaîne).
+  youtube: { url: 'https://www.youtube.com/upload', names: [/^youtube studio$/i, /^youtube$/i] },
 };
 
 /** Raccourcis .lnk du menu Démarrer (un niveau de sous-dossiers suffit : « Applications Chrome », « Chrome Apps »…). */

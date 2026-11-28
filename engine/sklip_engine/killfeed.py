@@ -107,3 +107,123 @@ def confirm_kills(video: str, events: list[KillEvent], frame=None) -> list[KillE
         except Exception:
             continue
     return out
+
+
+# Menu d'achat (Goomsii 28/11) : ouvert et refermé vite pendant la phase d'achat, ses cases de compétences au centre
+# en bas ressemblent 2 à 4 s à l'emblème de kill. Le menu, c'est un grand écran gris foncé : sur 120 vrais kills
+# (Sky + Goomsii) au plus 34 % de gris foncé au centre, menu d'achat 54 à 73 %.
+MENU_DARK = 0.5
+
+
+def _small_frame(video: str, t: float, w: int = 480, h: int = 270) -> np.ndarray | None:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", video, "-frames:v", "1",
+                          "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(h, w, 3) if len(raw) == w * h * 3 else None
+
+
+def menu_share(frame: np.ndarray) -> float:
+    """Part de gris foncé uni au centre-droit de l'image (le menu d'achat)."""
+    import cv2
+    h, w = frame.shape[:2]
+    c = frame[int(0.12 * h):int(0.88 * h), int(0.32 * w):int(0.92 * w)]
+    hsv = cv2.cvtColor(np.ascontiguousarray(c), cv2.COLOR_BGR2HSV)
+    return float(((hsv[..., 1] < 45) & (hsv[..., 2] >= 15) & (hsv[..., 2] <= 75)).mean())
+
+
+def drop_menu_kills(video: str, events: list[KillEvent], frame=None) -> list[KillEvent]:
+    """Enlève les « kills » vus alors que le menu d'achat est ouvert (pas de kill possible pendant les achats)."""
+    frame = frame or (lambda t: _small_frame(video, t))
+    out = []
+    for e in events:
+        if not e.spectating:
+            try:
+                f = frame(e.t + 0.3)
+                if f is not None and menu_share(f) > MENU_DARK:
+                    continue
+            except Exception:
+                pass
+        out.append(e)
+    return out
+
+
+# Pseudo du streamer : son nom est sur la ligne verte du fil juste après chacun de ses kills. Mesuré le 28/11 :
+# Sky « SkyjoyTGG » lu sur 18 images sur 20 ; Goomsii cache son pseudo (option de Valorant) : « Moi » 11 sur 20.
+SELF_WORDS = {"MOI", "ME", "YOU", "TOI"}
+NAME_SHARE = 0.4                  # lu sur au moins 40 % des images
+NAME_SAMPLES = 20
+NAME_STOP = {"ERREUR", "TIR", "PAR", "KILL", "KILLS", "SPIKE", "ROUND", "LES", "DES", "THE"}
+
+
+def _name_key(word: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(word)).encode("ascii", "ignore").decode()
+    return "".join(ch for ch in s.upper() if ch.isalnum())
+
+
+def name_from_words(frames_words: list[set[str]]) -> str | None:
+    """Mot lu le plus souvent dans le fil après les kills du streamer ; « Moi » s'il cache son pseudo."""
+    import collections
+    seen = [w for w in frames_words if w]
+    if len(seen) < 4:
+        return None
+    cnt = collections.Counter()
+    shown: dict[str, str] = {}
+    for words in seen:
+        keys = set()
+        for w in words:
+            k = _name_key(w)
+            if len(k) >= 2 and k not in NAME_STOP and not k.isdigit():
+                keys.add(k)
+                shown.setdefault(k, w.strip())
+        cnt.update(keys)
+    for k, n in cnt.most_common():
+        if n < NAME_SHARE * len(seen):
+            return None
+        if len(k) >= 3 or k in SELF_WORDS:
+            return "Moi" if k in SELF_WORDS else shown[k]
+    return None
+
+
+def player_name(video: str, kill_times: list[float], frame=None, read=None) -> str | None:
+    """Pseudo du streamer lu dans le fil des kills (None si la lecture de texte manque ou rien de sûr)."""
+    if read is None:
+        from .gamechat import _ocr_engine, ocr_lines
+        _ocr_engine()
+        read = ocr_lines
+    frame = frame or (lambda t: _frame(video, t))
+    ts = sorted(kill_times)
+    if len(ts) > NAME_SAMPLES:                       # répartis sur tout le live
+        step = len(ts) / NAME_SAMPLES
+        ts = [ts[int(i * step)] for i in range(NAME_SAMPLES)]
+    found = []
+    for t in ts:
+        try:
+            f = frame(t + 0.8)
+            if f is None:
+                continue
+            h, w = f.shape[:2]
+            crop = f[int(FEED_Y[0] * h):int(FEED_Y[1] * h), int(0.70 * w):]
+            found.append({wd["text"] for ln in read(crop) for wd in ln.get("words", [])})
+        except Exception:
+            continue
+    return name_from_words(found)
+
+
+def same_player(name: str | None, player: str | None) -> bool | None:
+    """Le pseudo lu (sous une bannière) est-il celui du streamer ? None si on ne peut pas le dire."""
+    if not name:
+        return None
+    a = _name_key(name)
+    if a in SELF_WORDS:
+        return True
+    if not player:
+        return None
+    b = _name_key(player)
+    if b in SELF_WORDS:              # le streamer cache son pseudo : tout autre nom est celui d'un coéquipier
+        return False
+    if not a or not b:
+        return None
+    if a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a)):
+        return True
+    import difflib
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.75

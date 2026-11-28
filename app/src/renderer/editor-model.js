@@ -493,6 +493,12 @@ function suggestPost(p, { streamTitle = '', theme = 'kills', channel = '' } = {}
   else if (best && best.type === 'multikill') title = `${best.meta.count}K 😤`;
   else if (has('victory')) title = `VICTOIRE${has('victory').meta?.score ? ` ${has('victory').meta.score}` : ''} 🏆${rr > 0 ? ` (+${rr} RR)` : ''}`;
   else if (rr < 0) title = `${rr} RR… 💀`;
+  else if (has('clutch_mate') || has('ace_mate')) {
+    const mm = has('ace_mate') || has('clutch_mate');
+    const who = mm.meta?.player ? ` de ${mm.meta.player}` : ' de mon mate';
+    title = `${mm.type === 'ace_mate' ? 'L’ACE' : 'Le clutch'}${who} 😱`;
+  }
+  else if (has('team_ace')) title = 'ACE D’ÉQUIPE 🤝';
   else if (theme === 'drole') title = 'Le moment où tout part en vrille 😂';
   else if (theme === 'communaute') title = 'Merci la commu ❤️';
   else if (theme === 'discussion') title = 'En direct avec le chat 🎙️';

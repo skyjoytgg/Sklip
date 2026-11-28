@@ -139,3 +139,12 @@ test('éditeur : « Cam en grand » avec une petite webcam → proposition « ce
   assert.strictEqual(E.blurryFull({ layout: 'cam_top' }, small), false);
   assert.strictEqual(E.blurryFull({ layout: 'cam_full' }, null), false);
 });
+
+test('moments des mates : bien marqués « (mate) » et rangés à part', () => {
+  const { momentLabel, CATEGORIES } = require('../src/renderer/timeline-model.js');
+  assert.equal(momentLabel({ type: 'clutch_mate', t: 10, meta: { player: 'bom' } }), 'Clutch de bom (mate)');
+  assert.equal(momentLabel({ type: 'ace_mate', t: 10, meta: {} }), 'Ace (mate)');
+  assert.equal(momentLabel({ type: 'flawless', t: 10 }), 'Sans faute');
+  const mates = CATEGORIES.find((c) => c.id === 'mates');
+  assert.ok(mates.types.includes('clutch_mate') && !CATEGORIES.find((c) => c.id === 'clutch').types.includes('clutch_mate'));
+});

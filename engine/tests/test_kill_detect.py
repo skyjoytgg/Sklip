@@ -142,3 +142,26 @@ def test_emblemes_pales_confirmes_par_le_fil_des_kills(monkeypatch):
     monkeypatch.setattr(killfeed, "weapon_icons", lambda f: [0] * f)
     assert killfeed.confirm_kills("v", cands, frame=lambda x: 2 if x > 12 else 1) == cands
     assert killfeed.confirm_kills("v", cands, frame=lambda x: 1) == []
+
+
+def test_carte_graphique_sinon_processeur(monkeypatch):
+    """Décodage par la carte graphique d'abord ; s'il échoue (ou lit trop peu d'images), le processeur reprend."""
+    from sklip_engine import kill_detect as K
+    calls = []
+
+    def fake(video, w, h, start, dur, fps, fast, gpu):
+        calls.append(gpu)
+        if gpu:
+            return None                                   # pas de décodeur sur ce PC
+        return [1.0] * int(dur * fps), [0.0] * int(dur * fps)
+    monkeypatch.setattr(K, "_read_segment", fake)
+    monkeypatch.setattr(K, "_gpu_ok", None)
+    assert len(K._scan_segment("v", 1920, 1080, 0, 10, 4.0, gpu=True)[0]) == 40
+    assert len(K._scan_segment("v", 1920, 1080, 10, 10, 4.0, gpu=True)[0]) == 40
+    assert calls == [True, False, False]                  # la carte n'est plus essayée après un échec
+    calls.clear()
+    monkeypatch.setattr(K, "_gpu_ok", None)
+    monkeypatch.setattr(K, "_read_segment", lambda *a: (calls.append(a[-1]) or ([1.0] * 40, [0.0] * 40)))
+    K._scan_segment("v", 1920, 1080, 0, 10, 4.0, gpu=True)
+    K._scan_segment("v", 1920, 1080, 0, 10, 4.0)          # pendant le live : jamais la carte
+    assert calls == [True, False]

@@ -155,7 +155,7 @@ function LearnStyle({ settings, set }) {
 
 const HABIT_TYPES = { kill: 'Kills', multikill: 'Multi-kills', ace: 'Aces', clutch: 'Clutchs', laugh: 'Rires', scream: 'Cris',
   funny_death: 'Morts drôles', chat_spike: 'Pics de chat', raid: 'Raids', viewer_peak: 'Peaks', viewer_clip: 'Clips viewers',
-  marker: 'Marqueurs', victory: 'Victoires', defeat: 'Défaites', rr: 'RR' };
+  marker: 'Marqueurs', victory: 'Victoires', defeat: 'Défaites', rr: 'RR', clutch_mate: 'Clutchs (mate)', ace_mate: 'Aces (mate)', team_ace: 'Aces d’équipe', flawless: 'Sans faute', thrifty: 'Économes', };
 const HABIT_LAYOUTS = { cam_top: 'cam en haut', cam_bottom: 'cam en bas', game_only: 'jeu seul', cam_full: 'cam en grand' };
 
 function habitLines(prof) {

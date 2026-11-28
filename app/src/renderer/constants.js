@@ -1,6 +1,7 @@
 // Listes partagées entre l'accueil, les réglages et l'assistant de départ.
 export const THEMES = [
   { id: 'kills', label: 'Kills / Aces / Clutchs' },
+  { id: 'reactions', label: 'Réactions (clutchs et aces des mates)' },
   { id: 'drole', label: 'Moments drôles' },
   { id: 'communaute', label: 'Moments communauté' },
   { id: 'discussion', label: 'Discussion (Just Chatting)' },

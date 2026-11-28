@@ -101,6 +101,10 @@ def overlay_events(moments: list[dict], clip_start: float, duration: float, text
         elif m["type"] == "clutch" and texts.get("killCounter", True):
             sit = m.get("meta", {}).get("situation", "")
             ev.append(f"Dialogue: 2,{ass_time(t - 0.2)},{ass_time(min(duration, t + 1.6))},Kills,,0,0,0,,{pop}CLUTCH {_esc(sit).upper()}".rstrip())
+        elif m["type"] in ("clutch_mate", "ace_mate") and texts.get("ace" if m["type"] == "ace_mate" else "killCounter", True):
+            from .youtube import mate_text                    # « CLUTCH DE BOM » : pas le clutch du streamer
+            label = _esc(mate_text(m["type"], m.get("meta", {})))
+            ev.append(f"Dialogue: 2,{ass_time(t - 0.2)},{ass_time(min(duration, t + 1.6))},Kills,,0,0,0,,{pop}{label}")
     pseudo = (texts.get("pseudo") or "").strip()
     if pseudo:
         ev.append(f"Dialogue: 0,{ass_time(0)},{ass_time(duration)},Pseudo,,0,0,0,,{_esc(pseudo)}")

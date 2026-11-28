@@ -24,3 +24,10 @@ test("appli web Chrome : ouverte directement sur la page d'envoi", () => {
   assert.strictEqual(S.launchCommand({ target: String.raw`C:\x\tiktok.exe`, args: '' }, 'u'), null);       // pas une appli web : le site
   assert.strictEqual(S.launchCommand({ target: link.target, args: '--profile-directory=Default' }, 'u'), null);
 });
+
+test("YouTube : l'appli « YouTube Studio » ou « YouTube » ouverte sur la page d'envoi", () => {
+  assert.strictEqual(S.SITES.youtube.url, 'https://www.youtube.com/upload');
+  assert.strictEqual(path.basename(S.pickShortcut(['a/YouTube.lnk', 'a/YouTube Studio.lnk', 'a/YouTube Music.lnk'], 'youtube')), 'YouTube Studio.lnk');
+  assert.strictEqual(path.basename(S.pickShortcut(['a/YouTube Music.lnk', 'a/YouTube.lnk'], 'youtube')), 'YouTube.lnk');
+  assert.strictEqual(S.pickShortcut(['a/YouTube Music.lnk'], 'youtube'), null);
+});

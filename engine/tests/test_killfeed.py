@@ -55,3 +55,38 @@ def test_kill_au_couteau_prioritaire_et_affiche():
     m = {"type": "multikill", "t": 4984.5, "meta": {"count": 3, "knives": [4970.0]}}
     ev = overlay_events([m], 4960.5, 27, {"enabled": True})
     assert any(e.endswith("AU COUTEAU") and "0:00:09" in e for e in ev)
+
+
+def test_menu_d_achat_n_est_pas_un_kill():
+    from sklip_engine.kill_detect import KillEvent
+    from sklip_engine.killfeed import drop_menu_kills, menu_share
+    menu = np.full((360, 640, 3), 45, np.uint8)                 # grand écran gris foncé
+    menu[100:110, :] = 120                                       # quelques bords de cases
+    game = np.random.default_rng(0).integers(0, 255, (360, 640, 3), dtype=np.uint8)
+    assert menu_share(menu) > 0.8 and menu_share(game) < 0.1
+    evs = [KillEvent(10.0, 12.0, 40.0, False), KillEvent(50.0, 52.0, 40.0, False), KillEvent(90.0, 92.0, 40.0, True)]
+    frames = {10.3: game, 50.3: menu, 90.3: menu}
+    kept = drop_menu_kills("v", evs, frame=lambda t: frames[round(t, 1)])
+    assert [e.t for e in kept] == [10.0, 90.0]                   # le kill regardé en spectateur n'est pas vérifié
+
+
+def test_pseudo_du_streamer_dans_le_fil():
+    import numpy as np
+    from sklip_engine.killfeed import name_from_words, player_name, same_player
+    sky = [{"SkyjoyTGG", "Jett"}, {"SkyjoyTGG", "Reyna"}, {"Sk", "Omen"}, {"SkyjoyTGG", "Sage", "Erreur"},
+           {"SkyjoyTGG"}, set()]
+    assert name_from_words(sky) == "SkyjoyTGG"
+    assert name_from_words([{"Moi", "Erreur"}, {"Moi", "tir"}, {"Erreur", "Sova"}, {"Moi", "Erreur"}]) == "Moi"
+    assert name_from_words([{"a1"}, {"b2"}, {"c3"}, {"d4"}]) is None            # rien de sûr
+    assert name_from_words([{"SkyjoyTGG"}]) is None                             # trop peu d'images
+    seen = []
+
+    def read(crop):
+        seen.append(crop.shape)
+        return [{"text": "SkyjoyTGG Jett", "words": [{"text": "SkyjoyTGG"}, {"text": "Jett"}]}]
+
+    assert player_name("v", [float(t) for t in range(50)], frame=lambda t: np.zeros((1080, 1920, 3), np.uint8),
+                       read=read) == "SkyjoyTGG"
+    assert len(seen) == 20                                                       # 20 kills répartis, pas 50
+    assert same_player("SKYJOYTGG", "SkyjoyTGG") and same_player("Moi", "SkyjoyTGG")
+    assert same_player("bom", "SkyjoyTGG") is False and same_player("", "SkyjoyTGG") is None

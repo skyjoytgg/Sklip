@@ -18,6 +18,7 @@ SAMPLES = 24
 MIN_AREA, MAX_AREA = 0.008, 0.30
 MIN_FILL = 0.72              # la zone calme remplit au moins 72 % de son rectangle
 ASPECT = (0.6, 3.0)          # largeur / hauteur (webcam 4:3, 16:9, carrée…)
+WEBCAM_ASPECT = (1.1, 2.0)   # les plus courantes (16:9, 4:3, un peu rognées) : petit avantage
 
 
 def pick_times(duration: float, in_game: list[float] | None = None, n: int = SAMPLES) -> list[float]:
@@ -106,7 +107,7 @@ def find_cam_rect(change: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> dict | 
                         # un bord intérieur (étagère, mur) donnerait un rectangle trop petit.
                         inter = max(0, min(x1, sx1) - max(x0, sx0)) * max(0, min(y1, sy1) - max(y0, sy0))
                         cover = inter / ((sx1 - sx0) * (sy1 - sy0))
-                        total = sc[0] * (0.3 + cover)
+                        total = sc[0] * (0.3 + cover) * _aspect_bonus(bw / bh)
                         if best is None or total > best[0]:
                             best = (total, x0, y0, x1, y1, sc[1])
     if best is None or best[0] < 0.8:
@@ -114,6 +115,12 @@ def find_cam_rect(change: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> dict | 
     _, x0, y0, x1, y1, conf = best
     return {"x": round(x0 / w, 4), "y": round(y0 / h, 4), "w": round((x1 - x0) / w, 4), "h": round((y1 - y0) / h, 4),
             "confidence": conf}
+
+
+def _aspect_bonus(ratio: float) -> float:
+    """Les webcams sont presque toujours en 16:9 ou 4:3 (1,1 à 2,0). Un rectangle carré ou en hauteur est souvent
+    autre chose : un bord du décor DANS la webcam (VOD du 01/11) ou la webcam collée à la mini-carte (Goomsii, 28/11)."""
+    return 1.0 if WEBCAM_ASPECT[0] <= ratio <= WEBCAM_ASPECT[1] else 0.7
 
 
 def _rect_score(change, gx, gy, x0, y0, x1, y1, ref_edge, agitated):

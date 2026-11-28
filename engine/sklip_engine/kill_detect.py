@@ -15,6 +15,7 @@ Les mesures brutes sont renvoyées (et peuvent être sauvegardées) pour régler
 from __future__ import annotations
 
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -157,9 +158,32 @@ def _filter(w: int, h: int, fps: float) -> str:
 FAST_DECODE = ["-skip_frame", "noref"]
 
 
-def _scan_segment(video: str, w: int, h: int, start: float, dur: float, fps: float, fast: bool = True):
-    cmd = ["ffmpeg", "-v", "error", *(FAST_DECODE if fast else []), "-ss", f"{start:.3f}", "-i", video, "-t", f"{dur:.3f}", "-an",
-           "-filter_complex", _filter(w, h, fps), "-f", "rawvideo", "-"]
+# Décodage par la carte graphique (Sky 28/11, RX 6600) : les images restent sur la carte, seules les 4 / s
+# analysées en reviennent. Mesuré sur 3 min de VOD 1080p60 : 10 s au lieu de 22,6 s, et le processeur reste libre.
+# Pas pendant le live (la carte fait tourner le jeu et l'encodage d'OBS) ; si ça échoue, le processeur reprend.
+GPU_DECODE = ["-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"]
+_gpu_ok: bool | None = None if sys.platform == "win32" else False
+
+
+def _scan_segment(video: str, w: int, h: int, start: float, dur: float, fps: float, fast: bool = True,
+                  gpu: bool = False):
+    global _gpu_ok
+    if gpu and _gpu_ok is not False:
+        res = _read_segment(video, w, h, start, dur, fps, fast, True)
+        if res is not None and len(res[0]) >= 0.9 * dur * fps - 2:      # toutes les images lues
+            _gpu_ok = True
+            return res
+        _gpu_ok = False                       # pas de décodage par la carte sur ce PC : le processeur pour la suite
+    return _read_segment(video, w, h, start, dur, fps, fast, False) or ([], [])
+
+
+def _read_segment(video: str, w: int, h: int, start: float, dur: float, fps: float, fast: bool, gpu: bool):
+    flt = _filter(w, h, fps)
+    if gpu:
+        flt = f"fps={fps},hwdownload,format=nv12," + flt
+    cmd = ["ffmpeg", "-v", "error", *(GPU_DECODE if gpu else []), *(FAST_DECODE if fast else []),
+           "-ss", f"{start:.3f}", "-i", video, "-t", f"{dur:.3f}", "-an",
+           "-filter_complex", flt, "-f", "rawvideo", "-"]
     fh = BANNER_PX + SPEC_H
     frame_bytes = BANNER_PX * fh
     banner, spec = [], []
@@ -171,11 +195,13 @@ def _scan_segment(video: str, w: int, h: int, start: float, dur: float, fps: flo
             fr = np.frombuffer(buf, np.uint8).reshape(fh, BANNER_PX)
             banner.append(banner_score(fr[:BANNER_PX]))
             spec.append(spectate_score(fr[BANNER_PX:, :SPEC_W]))
+    if p.returncode not in (0, None) and not banner:
+        return None
     return banner, spec
 
 
 def scan_video(video: str, fps: float = 4.0, start: float = 0.0, duration: float | None = None,
-               workers: int = 1, segment: float = 600.0, progress=None) -> Scan:
+               workers: int = 1, segment: float = 600.0, progress=None, gpu: bool = False) -> Scan:
     """Mesure l'emblème et l'icône de spectateur sur toute la vidéo (ou une partie).
 
     La vidéo est découpée en segments de `segment` secondes. Un seul FFmpeg à la fois suffit : il utilise
@@ -190,7 +216,7 @@ def scan_video(video: str, fps: float = 4.0, start: float = 0.0, duration: float
     done = 0
 
     def job(s0):
-        return s0, _scan_segment(video, w, h, s0, min(segment, end - s0), fps)
+        return s0, _scan_segment(video, w, h, s0, min(segment, end - s0), fps, gpu=gpu)
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for s0, res in ex.map(job, seg_starts):

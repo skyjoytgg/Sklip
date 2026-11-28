@@ -147,3 +147,21 @@ def test_track_features_par_morceaux(tmp_path):
     n = min(len(db), len(ref))
     assert np.abs(db[:n] - ref[:n]).max() < 0.5
     assert np.abs(v[:n] - voicing(x)[:n]).max() < 0.05
+
+
+def test_son_de_la_video_plus_strict():
+    """Sans piste micro : rires et cris cherchés dans le son de la vidéo, seulement s'ils sont confirmés par les mots."""
+    from sklip_engine.voice import classify, vocal_moments_from, frame_db
+    assert classify([], 1.5, 0.9, mixed=True) is None           # rythmé sans mot : musique, tirs… pas un rire
+    assert classify(["Hahaha"], 1.5, 0.5, mixed=True) == "laugh"
+    x, marks = _track()
+    x = x.astype(np.float32)
+    db, v = frame_db(x), voicing(x)
+    assert vocal_moments_from(db, v, len(x) / RATE, None, mixed=True) == []      # sans transcription : rien
+
+    def confirm(spans):
+        return [["NOOOON", "!"] if abs(a - marks["cri"][0]) < 1 else ["Hahaha"] if abs(a - marks["rire"][0]) < 1.5
+                else [] for a, b in spans]
+    found = vocal_moments_from(db, v, len(x) / RATE, confirm, mixed=True)
+    assert _hit(found, "scream", marks["cri"]) and _hit(found, "laugh", marks["rire"]), found
+    assert len(found) == 2

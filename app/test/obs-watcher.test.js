@@ -55,7 +55,9 @@ test('Sklip ouvert pendant l\'enregistrement : pris en route, sans rien changer 
   const got = [];
   w.on('recordStarted', (e) => got.push(e));
   const before = Date.now();
+  const seen = new Promise((r) => { w.once('recordStarted', r); setTimeout(r, 2000); });   // PC chargé : on attend l'événement
   w.connect();
+  await seen;
   await tick();
   assert.strictEqual(got.length, 1);
   assert.ok(got[0].late && Math.abs(got[0].at - (before - 25 * 60 * 1000)) < 1000);   // l'heure du vrai début
