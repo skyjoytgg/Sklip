@@ -53,9 +53,43 @@ function LiveList({ onOpen }) {
   );
 }
 
+/** Qui jouait quel agent dans chaque partie (lu dans le fil des kills). Un pseudo mal lu se corrige ici :
+ *  l'éditeur s'en sert pour « Qui parle ? ». */
+function Teams({ live, folder }) {
+  const [roster, setRoster] = useState(live.roster || []);
+  const [edit, setEdit] = useState(null);                 // { game, name, value }
+  useEffect(() => setRoster(live.roster || []), [live]);
+  if (!roster.length) return null;
+  const self = (n) => /^(moi|me|you|toi)$/i.test(n) || (live.player && n.toLowerCase() === live.player.toLowerCase());
+  const save = async () => {
+    const v = edit.value.trim();
+    if (v && v !== edit.name) {
+      const r = await api.liveRosterRename(folder, edit.game, edit.name, v);
+      if (r) setRoster(r);
+    }
+    setEdit(null);
+  };
+  return (
+    <div className="card lv-teams">
+      <h3>Équipes <span className="note">qui jouait quel agent (clique sur un pseudo mal lu pour le corriger)</span></h3>
+      {roster.map((r) => (
+        <div key={r.game} className="lv-team">
+          <b>Partie {r.game + 1}</b>
+          {r.players.map((p) => (edit && edit.game === r.game && edit.name === p.name
+            ? <input key={p.name} autoFocus value={edit.value} maxLength={32}
+                onChange={(e) => setEdit({ ...edit, value: e.target.value })} onBlur={save}
+                onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEdit(null); }} />
+            : <button key={p.name} className="lv-player" title="Corriger le pseudo"
+                onClick={() => setEdit({ game: r.game, name: p.name, value: p.name })}>
+                {self(p.name) ? 'Toi' : p.name} <span className="note">{p.agent_name}</span></button>))}
+        </div>))}
+    </div>
+  );
+}
+
 const TILES = [
   ['kill', 'Kills', (s) => s.kills], ['multikill', 'Multi-kills', (s) => s.multikills], ['ace', 'Aces', (s) => s.aces],
-  ['clutch', 'Clutchs', (s) => s.clutchs], ['clutch', 'Clutchs / aces des mates', (s) => s.moments_mates], ['funny_death', 'Morts', (s) => s.morts], ['marker', 'Marqueurs', (s) => s.marqueurs],
+  ['clutch', 'Clutchs', (s) => s.clutchs], ['mates', 'Clutchs / aces des mates', (s) => s.moments_mates], ['funny_death', 'Morts', (s) => s.morts], ['marker', 'Marqueurs', (s) => s.marqueurs],
   ['community', 'Raids', (s) => (s.raids || []).length], ['twitch', 'Peak viewers', (s) => s.peak_viewers],
 ];
 
@@ -109,6 +143,7 @@ function LiveDetail({ folder, onBack, openSession }) {
         ))}
         <div className="lv-tile"><Icon name="analysis" size={18} /><div><b>{live.clips.length}</b><span>Clips</span></div></div>
       </div>
+      <Teams live={live} folder={folder} />
       <div className="card jr-card">
         <div className="jr-head"><h3>Frise du live</h3>
           {!live.journal && <span className="note">Pas de journal pour ce live (analysé à la main ou avant cette version).</span>}</div>

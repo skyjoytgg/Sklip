@@ -18,6 +18,7 @@ SAMPLES = 24
 MIN_AREA, MAX_AREA = 0.008, 0.30
 MIN_FILL = 0.72              # la zone calme remplit au moins 72 % de son rectangle
 ASPECT = (0.6, 3.0)          # largeur / hauteur (webcam 4:3, 16:9, carrée…)
+FRAME_EDGE = 5.0             # bord 5 fois plus net que la plupart des bords : un cadre dessiné
 WEBCAM_ASPECT = (1.1, 2.0)   # les plus courantes (16:9, 4:3, un peu rognées) : petit avantage
 
 
@@ -140,11 +141,14 @@ def _rect_score(change, gx, gy, x0, y0, x1, y1, ref_edge, agitated):
         (y1 >= h - 2, gy[y1, x0:x1].mean(), change[y1 + 1:y1 + 1 + b, x0:x1], change[max(0, y1 - b):y1, x0:x1]),
     ):
         if at_border:                                   # webcam collée au bord de l'image
-            sides.append((1.0, 1.0))
+            sides.append((0.85, 0.75))                  # un peu moins sûr qu'un vrai cadre (VOD du 01/11)
             continue
         o = float(np.median(out_band)) if out_band.size else agitated
         i = float(np.median(in_band)) if in_band.size else 0.0
-        sides.append((min(2.0, edge / ref_edge), max(-1.0, (o - i) / (o + i + 1e-6))))
+        c = max(-1.0, (o - i) / (o + i + 1e-6))
+        if edge >= FRAME_EDGE * ref_edge:               # trait net et permanent : le cadre de la webcam, même si le
+            c = max(c, 0.5)                             # streamer bouge juste à côté (bas de la cam, VOD du 01/11)
+        sides.append((min(2.0, edge / ref_edge), c))
     edge_sc = sum(e for e, _ in sides) / 4
     contrast = sorted(c for _, c in sides)
     if contrast[1] < 0.15:                              # au moins 3 côtés : agité dehors, calme dedans

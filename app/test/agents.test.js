@@ -14,7 +14,7 @@ function fakeFetch(calls, { offline = false } = {}) {
     if (offline) throw new Error('hors ligne');
     if (url === API) {
       return { ok: true, json: async () => ({ data: [
-        { uuid: V, displayName: 'Viper', displayIcon: 'https://x/icon_v.png', fullPortrait: 'https://x/full_v.png', role: { displayName: 'Contrôleur' } },
+        { uuid: V, displayName: 'Viper', displayIcon: 'https://x/icon_v.png', fullPortrait: 'https://x/full_v.png', killfeedPortrait: 'https://x/kf_v.png', role: { displayName: 'Contrôleur' } },
         { uuid: R, displayName: 'Reyna', displayIcon: 'https://x/icon_r.png', fullPortrait: null, role: null },
         { uuid: '../pas-un-uuid', displayName: 'Pirate', displayIcon: 'https://x/evil.png' },
       ] }) };
@@ -31,6 +31,7 @@ test('agents : liste + icônes téléchargées une seule fois, uuid douteux igno
   assert.ok(fs.existsSync(path.join(dir, `icon_${V}.png`)) && fs.existsSync(path.join(dir, `icon_${R}.png`)));
   assert.deepEqual(a.list().map((x) => x.name), ['Reyna', 'Viper']);
   assert.ok(!calls.includes('https://x/evil.png'));
+  assert.ok(fs.existsSync(path.join(dir, `killfeed_${V}.png`)));      // portrait du fil des kills (roster.py)
   const n = calls.length;
   await a.ensureIcons();                                  // à jour : aucun nouveau téléchargement
   assert.equal(calls.length, n);
@@ -59,4 +60,12 @@ test('agents : portrait téléchargé, détouré puis gardé en cache', async ()
   assert.equal(calls.length, n);
   assert.equal(await a.portrait(R), null);               // pas de portrait chez Riot
   assert.equal(await a.portrait('../../etc'), null);
+});
+
+test('agents : liste d’avant les portraits du fil des kills → rafraîchie', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sklip-agents-'));
+  fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify({ at: Date.now(), data: [{ uuid: V, displayName: 'Viper' }] }));
+  const calls = [];
+  await new Agents(dir, { fetchImpl: fakeFetch(calls) }).ensureIcons();
+  assert.ok(calls.includes(API) && fs.existsSync(path.join(dir, `killfeed_${V}.png`)));
 });

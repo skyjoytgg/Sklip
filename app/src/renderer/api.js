@@ -74,6 +74,11 @@ const mock = (() => {
     ],
     livesList: async () => DEMO_LIVES,
     liveGet: async (folder) => demoLive(folder),
+    liveRosterRename: async (_f, game, from, to) => {
+      const p = (DEMO_SESSION.roster.find((r) => r.game === game) || { players: [] }).players.find((x) => x.name === from);
+      if (p) p.name = to;
+      return DEMO_SESSION.roster;
+    },
     liveThumb: async (folder) => (typeof window !== 'undefined' && window.__demoThumbs ? window.__demoThumbs[folder] : null) || null,
     openVideo: async () => null,
     analyzeVideo: async () => ({ folder: 'demo' }),

@@ -624,6 +624,8 @@ app.whenReady().then(() => {
   ipcMain.handle('lives:get', (_e, folder) => (inLibrary(folder)
     ? lives.liveDetail(folder, { journals: journal.list(), getJournal: (id) => journal.get(id) }) : null));
   // Miniature (data URL) : créée la première fois à partir de l'enregistrement (seulement lu).
+  ipcMain.handle('lives:roster-rename', (_e, folder, game, from, to) => (inLibrary(folder) && Number.isInteger(game)
+    ? lives.renameRosterPlayer(folder, game, String(from), String(to)) : null));
   ipcMain.handle('lives:thumb', async (_e, folder) => {
     if (!inLibrary(folder)) return null;
     const out = path.join(folder, 'thumb.jpg');

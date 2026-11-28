@@ -68,3 +68,20 @@ def test_discord_lines_and_attach():
     v = clips[0]["voices"]
     assert [x["start"] for x in v] == [10.0, 12.0]                            # mêlées aux répliques du jeu, dans l'ordre
     assert v[0]["agent"] is None and v[0]["src"] == "discord" and v[0]["on"] is False
+
+
+def test_sa_propre_voix_jamais_proposee_meme_sans_micro(tmp_path, monkeypatch):
+    """Sur une VOD (pas de piste micro), l'agent du streamer lu dans le fil des kills est retiré du vocal du jeu."""
+    from sklip_engine import voicechat as vc
+    roster = [{"game": 0, "players": [{"name": "Moi", "agent": "u2"}, {"name": "bom", "agent": "u0"}]},
+              {"game": 1, "players": [{"name": "SkyjoyTGG", "agent": "u1"}]}]
+    assert vc.own_agents(roster, "SkyjoyTGG") == {0: "u2", 1: "u1"}
+    assert vc.clip_game({"part": "game:3"}) == 3
+    assert vc.clip_game({"moments": [{"type": "kill", "t": 1, "meta": {"game": 1}}]}) == 1
+    fake_agents(tmp_path)
+    monkeypatch.setattr(vc, "scan_speakers", lambda *a, **k: [(10.0, "u2"), (10.5, "u2"), (11.0, "u0"), (11.5, "u0")])
+    words = [{"start": 10.0, "end": 10.2, "text": "je"}, {"start": 10.2, "end": 10.4, "text": "rush"},
+             {"start": 11.0, "end": 11.4, "text": "bien"}, {"start": 11.5, "end": 11.9, "text": "joué"}]
+    clips = [{"start": 5.0, "end": 20.0, "moments": [{"type": "kill", "t": 9, "meta": {"game": 0}}]}]
+    vc.attach_voices(clips, "v", str(tmp_path), lambda a, b: words, own=vc.own_agents(roster, "SkyjoyTGG"))
+    assert [(v["agent"], v["text"]) for v in clips[0]["voices"]] == [("u0", "bien joué")]

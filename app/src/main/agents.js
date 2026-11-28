@@ -1,5 +1,6 @@
 // Images officielles des agents Valorant (Riot, contenu de fan gratuit), récupérées sur valorant-api.com.
 // - icônes : pour reconnaître qui parle dans le vocal du jeu (moteur, voicechat.py) ;
+// - portraits du fil des kills : quel pseudo joue quel agent dans chaque partie (moteur, roster.py) ;
 // - grands portraits détourés : affichés en grand sur la vidéo avec la réplique (téléchargés seulement au besoin).
 // Tout est rangé dans <données de Sklip>/agents ; la liste est rafraîchie toutes les 2 semaines (nouveaux agents).
 
@@ -36,7 +37,8 @@ class Agents {
     this.pending = (async () => {
       fs.mkdirSync(this.dir, { recursive: true });
       let data = this._read();
-      const stale = !data || !data.at || Date.now() - data.at > REFRESH;
+      const stale = !data || !data.at || Date.now() - data.at > REFRESH
+        || data.data.some((a) => !('killfeedPortrait' in a));      // liste d'avant les portraits du fil des kills
       if (stale) {
         try {
           const r = await this.fetch(API);
@@ -44,6 +46,7 @@ class Agents {
           const json = await r.json();
           data = { at: Date.now(), data: (json.data || []).filter((a) => okUuid(a.uuid)).map((a) => ({
             uuid: a.uuid, displayName: a.displayName, displayIcon: a.displayIcon, fullPortrait: a.fullPortrait,
+            killfeedPortrait: a.killfeedPortrait || null,
             role: a.role ? a.role.displayName : null })) };
           fs.writeFileSync(path.join(this.dir, 'agents.json'), JSON.stringify(data));
         } catch (e) {
@@ -53,6 +56,8 @@ class Agents {
       for (const a of data.data) {
         const f = path.join(this.dir, `icon_${a.uuid}.png`);
         if (!fs.existsSync(f) && a.displayIcon) await this._download(a.displayIcon, f).catch(() => {});
+        const k = path.join(this.dir, `killfeed_${a.uuid}.png`);
+        if (!fs.existsSync(k) && a.killfeedPortrait) await this._download(a.killfeedPortrait, k).catch(() => {});
       }
       return this.dir;
     })().finally(() => { this.pending = null; });

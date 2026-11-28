@@ -361,3 +361,28 @@ test('montage refait (durée, réanalyse) : les bulles cochées et les réglages
   assert.ok(!m.hasTeaser(q));                                   // teaser enlevé dans l'ancien : reste enlevé
   assert.strictEqual(m.carryChoices(fresh, null), fresh);
 });
+
+test('qui parle : les coéquipiers de la partie du clip, avec leur agent', () => {
+  const M = require('../src/renderer/editor-model.js');
+  const roster = [{ game: 1, players: [{ name: 'Moi', agent: 'n', agent_name: 'Neon' }, { name: 'bom', agent: 's', agent_name: 'Sage' }] },
+    { game: 2, players: [{ name: 'bom', agent: 'r', agent_name: 'Reyna' }] }];
+  const clip = { moments: [{ type: 'kill', t: 5, meta: { game: 1, round: 3 } }] };
+  assert.equal(M.clipGame(clip), 1);
+  assert.equal(M.clipGame({ part: 'game:2', moments: [] }), 2);
+  assert.equal(M.clipGame({ moments: [{ type: 'laugh', t: 1, meta: {} }] }), null);
+  const team = M.teamOf(roster, clip, 'Moi');
+  assert.deepEqual(team, [{ name: 'bom', agent: 's', agentName: 'Sage' }]);           // sans le streamer
+  assert.deepEqual(M.teamOf(roster, { part: 'game:2' }, 'Moi').map((p) => p.agentName), ['Reyna']);  // autre partie, autre agent
+  assert.equal(M.whoSays(team, { agent: 's' }), 'bom');                                // vocal du jeu : pseudo retrouvé
+  assert.equal(M.whoSays(team, { agent: 'x', who: 'roxo' }), 'roxo');
+  assert.deepEqual(M.teamOf(undefined, clip), []);
+});
+
+test('Discord : les potes souvent choisis passent en premier et sont proposés', () => {
+  const M = require('../src/renderer/editor-model.js');
+  const team = [{ name: 'roxo', agent: 'r' }, { name: 'bom', agent: 's' }];
+  assert.deepEqual(M.rankTeam(team, { bom: 3 }).map((p) => p.name), ['bom', 'roxo']);
+  assert.equal(M.discordGuess(team, { bom: 3, roxo: 1 }).name, 'bom');
+  assert.equal(M.discordGuess(team, {}), null);                        // jamais choisi : pas de proposition
+  assert.equal(M.discordGuess(team, { m8tof: 9 }), null);              // pote pas dans cette partie
+});

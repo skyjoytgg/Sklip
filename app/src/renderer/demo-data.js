@@ -29,7 +29,7 @@ export const DEMO_SESSION = {
   target: 30,
   moments: [
     { type: 'kill', t: 412, score: 30 },
-    { type: 'multikill', t: 1288, score: 80, meta: { count: 3 } },
+    { type: 'multikill', t: 1288, score: 80, meta: { count: 3, game: 0, round: 4 } },
     { type: 'raid', t: 1530, score: 79, meta: { channel: 'Kamel', viewers: 42 } },
     { type: 'kill', t: 2050, score: 30 },
     { type: 'clutch', t: 2911, score: 80, meta: { situation: '1v2' } },
@@ -45,6 +45,11 @@ export const DEMO_SESSION = {
     { type: 'kill', t: 9802, score: 30 },
     { type: 'marker', t: 10411, score: 65 },
   ],
+  // Qui joue quel agent (lu dans le fil des kills) : « bom — Viper » dans la liste « Qui parle ? » de l'éditeur.
+  player: 'SkyjoyTGG',
+  roster: [{ game: 0, players: [{ name: 'SkyjoyTGG', agent: 'bb2a4828-46eb-8cd1-e765-15848195d751', agent_name: 'Neon' },
+    { name: 'bom', agent: '707eab51-4836-f488-046a-cda6bf494859', agent_name: 'Viper' },
+    { name: 'roxo', agent: 'a3bfb853-43b2-7238-a4f1-ad90e9e46bcc', agent_name: 'Reyna' }] }],
   // Messages du chat (aperçu) : celui de 1279 s est lu par le streamer dans le 1er clip.
   chat: [
     { t: 1271.4, user: 'Kamel', text: 'il est chaud ce soir', color: '#1E90FF', badges: ['vip'] },
@@ -53,7 +58,8 @@ export const DEMO_SESSION = {
     { t: 1290.5, user: 'zoe_val', text: 'TRIPLE KILL 🔥🔥', color: null, badges: [] },
   ],
   clips: [
-    { start: 1278, end: 1292, chat: [{ t: 1279.2, user: 'Lilacassette', text: "J'envoie des pieds, j'envoie tout mais que au top frag",
+    { start: 1278, end: 1292, voices: [{ agent: null, name: 'Discord', src: 'discord', start: 1288.5, end: 1290.5,
+      text: 'Mais il est fou lui', on: false, auto: true }], chat: [{ t: 1279.2, user: 'Lilacassette', text: "J'envoie des pieds, j'envoie tout mais que au top frag",
       color: '#FF69B4', badges: ['subscriber'], start: 1281.7, end: 1286.2, auto: true }] },
     { start: 2907, end: 2913 },
     { start: 4471, end: 4484 },
@@ -137,5 +143,6 @@ export const demoLive = (folder) => {
     { start: 840, end: 7200, game: 'VALORANT', scene: 'Valorant', cam: camV, full: false },
     { start: 7200, end: 8040, game: 'Just Chatting', scene: 'Just Chatting', cam: camJ, full: true }];
   return { ...row, startMs: row.date, moments: DM, clips: demoClips(), themes: ['kills', 'drole', 'communaute'], segments,
+    roster: DEMO_SESSION.roster, player: DEMO_SESSION.player,
     journal: row.folder === 'demo-1' ? DEMO_JOURNAL : null };
 };

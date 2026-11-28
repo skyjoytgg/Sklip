@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('sklip', {
   livesList: () => ipcRenderer.invoke('lives:list'),
   liveGet: (folder) => ipcRenderer.invoke('lives:get', folder),
   liveThumb: (folder) => ipcRenderer.invoke('lives:thumb', folder),
+  liveRosterRename: (folder, game, from, to) => ipcRenderer.invoke('lives:roster-rename', folder, game, from, to),
   openVideo: () => ipcRenderer.invoke('dialog:openVideo'),
   bugReport: () => ipcRenderer.invoke('log:report'),
   openLogs: () => ipcRenderer.invoke('log:openFolder'),

@@ -113,6 +113,20 @@ def _ceremonies(video: str, cache: str, rounds) -> list[dict] | None:
     return found
 
 
+def _roster(video: str, cache: str, rounds, kill_times, agents_dir) -> list[dict] | None:
+    """Équipe de chaque partie (roster.py), gardée en cache. None sans portraits des agents."""
+    path = os.path.join(cache, "roster.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    from .roster import scan_roster
+    found = scan_roster(video, rounds, kill_times, agents_dir)
+    if found is not None:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(found, f, ensure_ascii=False)
+    return found
+
+
 def _rescue_endgames(video: str, cache: str, hud, rounds, endgames: list[dict]) -> list[dict]:
     """Bannières VICTOIRE / DÉFAITE trop courtes pour la passe rapide : relues à chaque fin de partie. Gardé en cache."""
     rescue_file = os.path.join(cache, "endgame-rescue.json")
@@ -181,6 +195,9 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
         hud.save(hud_file)
     # Bannières de fin de round (« CLUTCH »…) : lues elles aussi en parallèle (~2 min pour 130 rounds).
     ceremony_job = pool.submit(_ceremonies, video, cache, rounds_from_scores(hud.t, hud.scores))
+    # Qui joue quel agent dans chaque partie (portrait + pseudo dans le fil des kills) : pour l'éditeur.
+    roster_job = pool.submit(_roster, video, cache, rounds_from_scores(hud.t, hud.scores),
+                             [e.t for e in find_kills(scan)], agents_dir)
 
     # 2 bis. La webcam du streamer : trouvée toute seule (réglable à la main dans l'éditeur).
     cam_file = os.path.join(cache, "cam.json")
@@ -253,6 +270,10 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
         ceremonies = ceremony_job.result()
     except Exception:
         ceremonies = None
+    try:
+        roster = roster_job.result()
+    except Exception:
+        roster = None
     from .ceremony import apply_ceremonies, ceremony_moments
     clutches = apply_ceremonies(find_clutches(hud, rounds, kill_times, is_alive), ceremonies, rounds, hud, is_alive,
                                 player)
@@ -347,8 +368,9 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
             return [{"start": s0 + off + w.start, "end": s0 + off + w.end, "text": w.text}
                     for w in _tr(src, s0, b - off)]
         game_clips = [c for th in clips for c in clips[th]]
+        from .voicechat import own_agents
         attach_voices(game_clips, video, agents_dir, game_words, speech=speech if tracks.get("mic") else None,
-                      progress=lambda f: report(0.98, "Vocal du jeu : qui parle"))
+                      progress=lambda f: report(0.98, "Vocal du jeu : qui parle"), own=own_agents(roster, player))
     # Discord : les phrases des potes sont proposées, le streamer choisit l'agent qui les dit (pas d'icône à lire).
     discord_track = tracks.get("discord")
     if discord_track:
@@ -386,6 +408,7 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
         "moments": [m.to_dict() for m in moments], "clips": clips, "deaths": deaths, "stats": stats,
         "spectated_kills": sum(e.spectating for e in events), "tracks": tracks, "cam_detected": cam,
         "player": player,                     # pseudo du streamer lu dans le fil des kills (« Moi » s'il le cache)
+        "roster": roster or [],               # [{game, players: [{name, agent, agent_name}]}] : qui joue quel agent
         "chat": chat,                         # messages du chat (temps de la vidéo), pour les bulles
         "game_chat": game_chat,               # chat écrit du jeu déjà lu : {spans (passages lus), messages}
         "speech": speech,                     # quand le streamer parle : l'éditeur s'en sert pour ajuster les bords

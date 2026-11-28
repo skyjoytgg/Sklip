@@ -821,3 +821,45 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
 4. **Fin d'analyse en parallèle** : relecture des kills, menu d'achat, couteau et pseudo (`analyze._kill_events`)
    tournent pendant la webcam, la voix et les bannières.
 5. **Miniature** : la webcam d'origine est floutée dans l'image du jeu derrière la tête (plus de tête en double).
+
+### 28/11/2026 (nuit) — 3e série (Sky : « oui met tout en place » + qui joue quel agent)
+1. **Qui joue quel agent** (`engine/sklip_engine/roster.py`) : dans le fil des kills, le portrait de l'agent est
+   juste à gauche du pseudo. Sklip lit les pseudos (OCR Windows) et compare le portrait aux portraits officiels du
+   fil des kills (`killfeed_<uuid>.png`, téléchargés par `app/src/main/agents.js`, liste rafraîchie si elle date
+   d'avant). Jusqu'à 40 images par partie, en parallèle de l'analyse, cache `roster.json`, `session.roster`.
+   Goomsii : « bom » Sage puis Reyna, « m8tof » Clove, elle-même (« Moi ») Neon / Cypher / Reyna / Killjoy… (90 s
+   pour 112 rounds). Les textes qui ne sont pas des pseudos sont écartés (« Erreur de tir », nom d'un agent).
+   Éditeur : « Qui parle ? » propose d'abord « bom — Viper » (coéquipiers de la partie du clip, sans le streamer) ;
+   choisir le pote met tout seul l'agent qu'il jouait dans cette partie. « + Faire parler un pote ici ».
+2. **Webcam de la VOD du 01/11** : était collée au coin (0 ; 0 ; 25 % ; 27 %), maintenant 2,7 % / 5,6 % / 22,3 % ×
+   21,9 % comme sur les autres lives. Bords de l'image un peu moins favorisés, cadre net et permanent de la webcam
+   compté même si Sky bouge juste à côté (`camdetect.FRAME_EDGE`). Test sur les cartes de la vraie VOD
+   (`tests/data/cam-vod-0111.npz`).
+3. **Fil des kills en 720p** : l'arme cherchée dans les 12 % avant la victime (après elle, Valorant ajoute de petites
+   icônes chez Goomsii) et lignes coupées par l'arme acceptées : ligne trouvée sur 40 kills sur 40, 0 faux couteau
+   sur 120 kills, le couteau de Sky (VOD du 25/11) toujours reconnu.
+4. **Thème « Réactions »** : clips des mates plus courts (8 dernières s du clutch, 14 s avant un ace) : 3 clips en
+   1 min sur Goomsii au lieu de 1.
+5. **Relecture des kills 2 fois plus rapide** : relecture fine, fil des kills, menu d'achat et couteau lisent 4 kills
+   en même temps (`kill_detect.pmap`) : 74 s → 35 s pour 40 kills, mêmes résultats. (Le chat du jeu ne prend que
+   ~11 s : pas la peine de le déplacer.)
+6. **Éditeur** : texte « CLUTCH DE BOM » dans l'aperçu et à l'export, case « Clutch / ace des mates » pour l'enlever
+   (`texts.mates`) ; icône à part pour les mates (frise, page du live).
+7. **GitHub Actions** : checkout, setup-python, setup-node en v7 (Node 24 ; les v4/v5 allaient être retirées).
+8. Reste : test pendant un vrai live (Sky : plus tard).
+
+### 28/11/2026 (nuit) — 4e série (Sky : « oui met tout en place »)
+1. **Sa propre voix jamais proposée** : les répliques du vocal du jeu dites par l'agent que le streamer joue dans la
+   partie du clip (lu dans `session.roster`) sont écartées (`voicechat.own_agents`, `attach_voices(own=…)`), même
+   quand la piste micro manque.
+2. **Discord : les potes retenus** : quand Sky choisit « bom » pour une phrase entendue sur Discord, Sklip le retient
+   (`settings.discordMates`) ; la liste « Qui parle ? » range d'abord les potes les plus choisis et un bouton
+   « C'est bom ? » propose le plus probable (`editor-model.rankTeam`, `discordGuess`).
+3. **Carte « Équipes » sur la page du live** : une ligne par partie (« Toi Neon / bom Viper / roxo Reyna ») ; un clic
+   sur un pseudo mal lu permet de le corriger (`lives.renameRosterPlayer`, met à jour `session.json` et le cache
+   `roster.json`, marqué `fixed`).
+4. **Noms des thèmes identiques partout** : « Réactions des mates », « Best-of du live »… ; un test compare
+   `renderer/constants.js` à `moments.py` (`app/test/themes.test.js`).
+5. **Un seul code pour comparer les pseudos** : `engine/sklip_engine/text.py` (`plain`, `name_key`, `is_self`,
+   `same_player`), utilisé par ceremony, endgame, killfeed, roster et voicechat.
+6. **Temps réel d'une analyse complète sans cache** (VOD de Goomsii, 720p, 112 rounds, pendant que d'autres tests tournaient) : plus de 14 min ; l'image prend ~11 min (26 morceaux de ~27 s), la voix ~2,5 min, les rires ~2,5 min.

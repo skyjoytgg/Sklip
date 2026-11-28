@@ -148,3 +148,16 @@ test('moments des mates : bien marqués « (mate) » et rangés à part', () => 
   const mates = CATEGORIES.find((c) => c.id === 'mates');
   assert.ok(mates.types.includes('clutch_mate') && !CATEGORIES.find((c) => c.id === 'clutch').types.includes('clutch_mate'));
 });
+
+test('équipes : pseudo mal lu corrigé dans session.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sklip-roster-'));
+  fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({ title: 't', roster: [{ game: 0, players: [{ name: 'b0m', agent: 's', agent_name: 'Sage' }] }] }));
+  fs.mkdirSync(path.join(dir, '.sklip'));
+  fs.writeFileSync(path.join(dir, '.sklip', 'roster.json'), JSON.stringify([{ game: 0, players: [{ name: 'b0m', agent: 's' }] }]));
+  assert.equal(L.renameRosterPlayer(dir, 0, 'inconnu', 'bom'), null);
+  const r = L.renameRosterPlayer(dir, 0, 'b0m', '  bom ');
+  assert.deepEqual(r[0].players[0], { name: 'bom', agent: 's', agent_name: 'Sage', fixed: true });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'session.json'), 'utf8')).roster[0].players[0].name, 'bom');
+  assert.deepEqual(L.liveDetail(dir).roster, r);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.sklip', 'roster.json'), 'utf8'))[0].players[0].name, 'bom');  // réanalyse
+});

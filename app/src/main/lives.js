@@ -64,6 +64,7 @@ function liveDetail(folder, { journals = [], getJournal = () => null } = {}) {
     ...row, startMs, moments: session.moments || [], clips, themes: Object.keys(session.clips || {}),
     video: session.video, videoExists: !!(session.video && fs.existsSync(session.video)),
     segments: session.segments || [],
+    roster: session.roster || [], player: session.player || null,     // qui joue quel agent (fil des kills)
     journal: jid ? getJournal(jid) : null,
   };
 }
@@ -76,4 +77,25 @@ function thumbTime(session) {
   return best ? Math.max(0, Math.min(best.t, d - 1)) : Math.max(0, d / 3);
 }
 
-module.exports = { listLives, liveRow, liveDetail, liveDate, matchJournal, thumbTime, readJson };
+/** Pseudo mal lu corrigé par le streamer (page du live) : dans session.json, pour l'éditeur aussi. */
+function renameRosterPlayer(folder, game, from, to) {
+  const file = path.join(folder, 'session.json');
+  const session = readJson(file);
+  const name = String(to || '').trim().slice(0, 32);
+  if (!session || !name) return null;
+  const entry = (session.roster || []).find((r) => r.game === game);
+  const p = entry && entry.players.find((x) => x.name === from);
+  if (!p) return null;
+  p.name = name;
+  p.fixed = true;                                    // corrigé à la main
+  fs.writeFileSync(file, JSON.stringify(session, null, 1));
+  // Aussi dans le cache du moteur : une réanalyse garde la correction.
+  const cache = path.join(folder, '.sklip', 'roster.json');
+  const cached = readJson(cache);
+  const c = Array.isArray(cached) && cached.find((r) => r.game === game);
+  const cp = c && c.players.find((x) => x.name === from);
+  if (cp) { cp.name = name; cp.fixed = true; fs.writeFileSync(cache, JSON.stringify(cached)); }
+  return session.roster;
+}
+
+module.exports = { renameRosterPlayer, listLives, liveRow, liveDetail, liveDate, matchJournal, thumbTime, readJson };

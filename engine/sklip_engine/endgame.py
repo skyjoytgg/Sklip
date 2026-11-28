@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import re
 import subprocess
-import unicodedata
 
 import numpy as np
+
+from .text import plain as _plain
 
 FPS = 0.5
 W, H = 640, 360
@@ -30,10 +31,6 @@ RR_AFTER = 180.0                       # s : l'écran du rang arrive dans les 3 
 RR_RE = re.compile(r"([+*\-−–])\s?(\d{1,2})\s*(?:SC|RR|PC)\b", re.I)   # « * » : un « + » mal lu
 SCORE_RE = re.compile(r"(\d{1,2})\D+(?:VICTOIRE|DEFAITE|VICTORY|DEFEAT|NUL|DRAW)\D+(\d{1,2})")
 
-
-def _plain(s: str) -> str:
-    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode()
-    return " ".join(s.upper().split())
 
 
 def _crop(img: np.ndarray, box) -> np.ndarray:

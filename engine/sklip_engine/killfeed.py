@@ -11,11 +11,13 @@ import subprocess
 
 import numpy as np
 
-from .kill_detect import KillEvent
+from .kill_detect import KillEvent, pmap
+from .text import SELF_WORDS, name_key, same_player   # noqa: F401 (same_player : utilisé par ceremony, voicechat)
 
 FEED_X = 0.55                 # le fil occupe la droite de l'image…
 FEED_Y = (0.05, 0.32)         # … sous le score (jusqu'à 5-6 lignes)
-ICON_ZONE = 0.075             # l'icône est dans les derniers 7,5 % (de la largeur) de la partie verte
+ICON_ZONE = 0.12              # l'arme est dans les derniers 12 % (de la largeur) avant la victime : après elle, de
+                              # petites icônes en plus (tir à travers un mur, dans la tête… : Goomsii 28/11, 720p)
 KNIFE_MAX_H = 15 / 1080       # hauteur maximale de l'icône du couteau (1080p : 12 px ; armes ≥ 17 px)
 KNIFE_MIN_W = 40 / 1080
 KNIFE_MIN_RATIO = 4.0         # largeur / hauteur
@@ -39,13 +41,13 @@ def weapon_icons(frame: np.ndarray) -> list[dict]:
     out = []
     for i in range(1, n):
         x, y, bw, bh, _ = st[i]
-        if bw < 0.06 * w or not (0.018 * h <= bh <= 0.05 * h):
+        if bw < 0.035 * w or not (0.018 * h <= bh <= 0.05 * h):
             continue
         xe = x + bw
         after = red[y:y + bh, xe:xe + 30]
         if not after.size or after.mean() < 0.3:        # pas de victime rouge juste après : pas une ligne de kill
             continue
-        a0 = max(x, xe - int(ICON_ZONE * w))
+        a0 = max(0, xe - int(ICON_ZONE * w))             # l'arme coupe le vert : on regarde aussi avant
         band = white[y + 2:y + bh - 2, a0:xe]
         m, lab, s2, _ = cv2.connectedComponentsWithStats(band)
         if m < 2:
@@ -77,36 +79,34 @@ def _frame(video: str, t: float) -> np.ndarray | None:
 
 def knife_kills(video: str, events: list[KillEvent]) -> list[float]:
     """Temps des kills du streamer faits au couteau : une icône de couteau de plus dans le fil juste après le kill."""
-    out = []
-    for e in events:
-        if e.spectating:
-            continue
+    def knife(e):
         try:
             after = max((knives_in(f) for f in (_frame(video, e.t + d) for d in LOOK_AFTER) if f is not None), default=0)
             if not after:
-                continue
+                return False
             before = _frame(video, e.t - LOOK_BEFORE)
-            if after > (knives_in(before) if before is not None else 0):
-                out.append(round(e.t, 2))
+            return after > (knives_in(before) if before is not None else 0)
         except Exception:
-            continue                    # image illisible : le kill reste un kill normal
-    return out
+            return False                # image illisible : le kill reste un kill normal
+
+    mine = [e for e in events if not e.spectating]
+    return [round(e.t, 2) for e, k in zip(mine, pmap(knife, mine)) if k]
 
 
 def confirm_kills(video: str, events: list[KillEvent], frame=None) -> list[KillEvent]:
     """Garde les emblèmes « pâles » quand une ligne « allié tue ennemi » de plus apparaît dans le fil juste après."""
     frame = frame or (lambda t: _frame(video, t))
-    out = []
-    for e in events:
+
+    def more_lines(e):
         try:
             before = frame(e.t - LOOK_BEFORE)
             n0 = len(weapon_icons(before)) if before is not None else 0
             n1 = max((len(weapon_icons(f)) for f in (frame(e.t + d) for d in LOOK_AFTER) if f is not None), default=0)
-            if n1 > n0:
-                out.append(e)
+            return n1 > n0
         except Exception:
-            continue
-    return out
+            return False
+
+    return [e for e, ok in zip(events, pmap(more_lines, events)) if ok]
 
 
 # Menu d'achat (Goomsii 28/11) : ouvert et refermé vite pendant la phase d'achat, ses cases de compétences au centre
@@ -133,31 +133,24 @@ def menu_share(frame: np.ndarray) -> float:
 def drop_menu_kills(video: str, events: list[KillEvent], frame=None) -> list[KillEvent]:
     """Enlève les « kills » vus alors que le menu d'achat est ouvert (pas de kill possible pendant les achats)."""
     frame = frame or (lambda t: _small_frame(video, t))
-    out = []
-    for e in events:
-        if not e.spectating:
-            try:
-                f = frame(e.t + 0.3)
-                if f is not None and menu_share(f) > MENU_DARK:
-                    continue
-            except Exception:
-                pass
-        out.append(e)
-    return out
+
+    def in_menu(e):
+        if e.spectating:
+            return False
+        try:
+            f = frame(e.t + 0.3)
+            return f is not None and menu_share(f) > MENU_DARK
+        except Exception:
+            return False
+
+    return [e for e, menu in zip(events, pmap(in_menu, events)) if not menu]
 
 
 # Pseudo du streamer : son nom est sur la ligne verte du fil juste après chacun de ses kills. Mesuré le 28/11 :
 # Sky « SkyjoyTGG » lu sur 18 images sur 20 ; Goomsii cache son pseudo (option de Valorant) : « Moi » 11 sur 20.
-SELF_WORDS = {"MOI", "ME", "YOU", "TOI"}
 NAME_SHARE = 0.4                  # lu sur au moins 40 % des images
 NAME_SAMPLES = 20
 NAME_STOP = {"ERREUR", "TIR", "PAR", "KILL", "KILLS", "SPIKE", "ROUND", "LES", "DES", "THE"}
-
-
-def _name_key(word: str) -> str:
-    import unicodedata
-    s = unicodedata.normalize("NFKD", str(word)).encode("ascii", "ignore").decode()
-    return "".join(ch for ch in s.upper() if ch.isalnum())
 
 
 def name_from_words(frames_words: list[set[str]]) -> str | None:
@@ -171,7 +164,7 @@ def name_from_words(frames_words: list[set[str]]) -> str | None:
     for words in seen:
         keys = set()
         for w in words:
-            k = _name_key(w)
+            k = name_key(w)
             if len(k) >= 2 and k not in NAME_STOP and not k.isdigit():
                 keys.add(k)
                 shown.setdefault(k, w.strip())
@@ -207,23 +200,3 @@ def player_name(video: str, kill_times: list[float], frame=None, read=None) -> s
         except Exception:
             continue
     return name_from_words(found)
-
-
-def same_player(name: str | None, player: str | None) -> bool | None:
-    """Le pseudo lu (sous une bannière) est-il celui du streamer ? None si on ne peut pas le dire."""
-    if not name:
-        return None
-    a = _name_key(name)
-    if a in SELF_WORDS:
-        return True
-    if not player:
-        return None
-    b = _name_key(player)
-    if b in SELF_WORDS:              # le streamer cache son pseudo : tout autre nom est celui d'un coéquipier
-        return False
-    if not a or not b:
-        return None
-    if a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a)):
-        return True
-    import difflib
-    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.75

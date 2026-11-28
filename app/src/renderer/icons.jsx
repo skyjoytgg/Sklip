@@ -4,6 +4,8 @@ const P = {
   multikill: <><path d="M12 22c4 0 7-2.8 7-6.8 0-3.2-2-5.6-3.6-7.2-.3 1.8-1.2 3-2.4 3.6C13 8 11.6 4.6 8.6 2.4 8.8 6 5 8.6 5 13.6 5 18.4 8 22 12 22z" /><path d="M12 22c-1.8 0-3-1.3-3-3.1 0-2 1.6-3 3-4.9 1.4 1.9 3 2.9 3 4.9 0 1.8-1.2 3.1-3 3.1z" /></>,
   ace: <><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" /><path d="M5 19h14" /></>,
   clutch: <><path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></>,
+  // Clutchs / aces des mates : deux joueurs côte à côte dans un bouclier (différent de « clutch » et « communauté »).
+  mates: <><path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z" /><circle cx="9.5" cy="10" r="1.7" /><circle cx="14.5" cy="10" r="1.7" /><path d="M6.8 16c.4-1.6 1.4-2.6 2.7-2.6s2.3 1 2.5 2.1M11.9 15.5c.3-1.1 1.2-2.1 2.6-2.1s2.3 1 2.7 2.6" /></>,
   funny_death: <><path d="M12 3a8 8 0 0 0-8 8c0 2.6 1.2 4.6 3 5.8V20h10v-3.2c1.8-1.2 3-3.2 3-5.8a8 8 0 0 0-8-8z" /><circle cx="9" cy="11.5" r="1.6" fill="currentColor" /><circle cx="15" cy="11.5" r="1.6" fill="currentColor" /><path d="M10 20v-2M14 20v-2" /></>,
   laugh: <><circle cx="12" cy="12" r="9" /><path d="M7.5 13.5h9a4.5 4.5 0 0 1-9 0z" /><path d="M8 9.5l1.5-1 1.5 1M13 9.5l1.5-1 1.5 1" /></>,
   scream: <><path d="M3 10v4h3l7 4.5v-13L6 10z" /><path d="M16.5 8.5a5 5 0 0 1 0 7M19.5 5.5a9 9 0 0 1 0 13" /></>,

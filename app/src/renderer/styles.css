@@ -297,6 +297,13 @@ code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
 .lv-tile .ic { color: var(--violet-2); flex: none; }
 .lv-tile b { display: block; font-size: 18px; line-height: 1.1; }
 .lv-tile span { font-size: 12px; color: var(--muted); }
+.lv-teams { margin-top: 14px; }
+.lv-teams h3 .note { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+.lv-team { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.lv-team > b { width: 72px; font-size: 13px; color: var(--soft); }
+.lv-player { background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; color: var(--text); padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.lv-player:hover { border-color: var(--violet-2); }
+.lv-team input { width: 130px; padding: 4px 8px; font-size: 13px; }
 .lv-clips td { padding: 8px 10px; }
 .lv-clips .mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lv-types { display: inline-flex; gap: 12px; }

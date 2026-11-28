@@ -121,6 +121,28 @@ def drop_streamer(spans: list[dict], speech: list[tuple[float, float]], share: f
     return [s for s in spans if s["agent"] not in me]
 
 
+def own_agents(roster: list[dict] | None, player: str | None) -> dict[int, str]:
+    """Agent du streamer dans chaque partie {partie: uuid}, d'après le fil des kills (roster.py) : son pseudo ou
+    « Moi » à côté du portrait."""
+    from .text import same_player
+    out = {}
+    for entry in roster or []:
+        for p in entry.get("players") or []:
+            if same_player(p.get("name"), player):
+                out[int(entry["game"])] = p["agent"]
+                break
+    return out
+
+
+def clip_game(c: dict) -> int | None:
+    """Partie d'un clip : « game:3 » ou meta.game de ses moments."""
+    part = str(c.get("part") or "")
+    if part.startswith("game:") and part[5:].isdigit():
+        return int(part[5:])
+    return next((int(m["meta"]["game"]) for m in c.get("moments") or []
+                 if isinstance((m.get("meta") or {}).get("game"), int)), None)
+
+
 def voice_lines(words: list[dict], spans: list[dict]) -> list[dict]:
     """Mots (temps de la vidéo) + prises de parole → répliques [{agent, start, end, text}]."""
     lines: list[dict] = []
@@ -140,9 +162,10 @@ def voice_lines(words: list[dict], spans: list[dict]) -> list[dict]:
 
 
 def attach_voices(clips: list[dict], video: str, agents_dir: str | None, transcribe_clip,
-                  speech: list | None = None, progress=None) -> None:
+                  speech: list | None = None, progress=None, own: dict[int, str] | None = None) -> None:
     """Ajoute clip["voices"] (répliques proposées, pas affichées par défaut) aux clips de jeu.
-    transcribe_clip(start, end) → mots de la piste du jeu (temps de la vidéo)."""
+    transcribe_clip(start, end) → mots de la piste du jeu (temps de la vidéo).
+    `own` : agent du streamer par partie (own_agents) : sa voix n'est jamais proposée, même sans piste micro."""
     agents = load_agents(agents_dir) if agents_dir else []
     if not agents:
         return
@@ -158,6 +181,8 @@ def attach_voices(clips: list[dict], video: str, agents_dir: str | None, transcr
         if key not in done:
             try:
                 spans = drop_streamer(speaking_spans(scan_speakers(video, c["start"], c["end"], tpls)), speech or [])
+                me = (own or {}).get(clip_game(c))
+                spans = [s for s in spans if s["agent"] != me]
                 lines = voice_lines(transcribe_clip(c["start"], c["end"]), spans) if spans else []
             except Exception:
                 lines = []

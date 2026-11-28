@@ -16,7 +16,7 @@ MAX_CLIP = 60.0
 TYPE_ROLL = {"victory": (10.0, 8.0), "defeat": (10.0, 8.0), "rr": (3.0, 6.0),
              # Bannières de fin de round (ceremony.py), placées 1 s avant la bannière. Clutch d'un mate : depuis
              # qu'il est seul (meta.t_start) ; ace d'un mate : on ne voit pas ses kills, on prend large.
-             "clutch_mate": (6.0, 6.0), "ace_mate": (25.0, 6.0),
+             "clutch_mate": (6.0, 6.0), "ace_mate": (14.0, 6.0),
              "team_ace": (15.0, 5.0), "flawless": (12.0, 5.0), "thrifty": (12.0, 5.0)}
 
 # Score de base par type (plus c'est haut, plus le moment est prioritaire).
@@ -52,7 +52,7 @@ MOMENT_TYPES = tuple(BASE_SCORES)
 THEMES: dict[str, dict] = {
     "kills": {"label": "Kills / Aces / Clutchs", "types": ["ace", "multikill", "clutch", "kill", "victory"]},
     # Les gros moments des coéquipiers (Sky 28/11) : la réaction du streamer devant le clutch ou l'ace de son pote.
-    "reactions": {"label": "Réactions (mates)", "types": ["clutch_mate", "ace_mate", "team_ace", "flawless", "thrifty"]},
+    "reactions": {"label": "Réactions des mates", "types": ["clutch_mate", "ace_mate", "team_ace", "flawless", "thrifty"]},
     "drole": {"label": "Moments drôles", "types": ["funny_death", "laugh", "scream", "chat_spike", "marker"]},
     "communaute": {"label": "Moments communauté", "types": ["raid", "viewer_peak", "viewer_clip", "chat_spike"]},
     # Pendant les passages « discussion » (Just Chatting de début / fin de live) : rires, cris, chat qui s'emballe,
@@ -79,7 +79,8 @@ BESTOF_MIN_MOMENTS = 10          # … qui ont au moins 10 moments
 VALORANT_ONLY = {"ace", "multikill", "clutch", "kill", "funny_death", "victory", "defeat", "rr", "clutch_mate",
                  "ace_mate", "team_ace", "flawless", "thrifty"}
 MATE_TYPES = ("clutch_mate", "ace_mate")
-REACTIONS_MIN = 2                 # le thème « Réactions (mates) » est ajouté tout seul à partir de 2 moments de mates
+MATE_LEAD = 8.0                   # clutch d'un mate : ses 8 dernières secondes (3 moments dans 1 min « Réactions »)
+REACTIONS_MIN = 2                 # le thème « Réactions des mates » est ajouté tout seul à partir de 2 moments de mates
 
 
 @dataclass
@@ -163,6 +164,8 @@ def moments_to_clips(moments: Iterable[Moment], pre: float = PRE_ROLL, post: flo
         else:
             b, a = pre, post
         first = float(m.meta.get("t_start", m.t))
+        if m.type in MATE_TYPES and pre == PRE_ROLL:
+            first = max(first, m.t - MATE_LEAD)       # la fin du clutch du mate et la réaction : ~20 s par clip
         start = max(0.0, min(m.t - b, first - (COMBO_LEAD if pre == PRE_ROLL and m.type not in TYPE_ROLL else b)))
         end = m.t + a
         start = max(start, end - (VIEWER_MAX if viewer else MAX_CLIP))

@@ -73,3 +73,15 @@ def test_webcam_collee_a_la_mini_carte():
     assert r is not None
     for k, v in zip("xywh", cam):
         assert r[k] == pytest.approx(v, abs=0.02), (k, r)
+
+
+
+def test_webcam_avec_cadre_pres_du_coin():
+    """VOD du 01/11 (cartes « ce qui change » et bords, gardées dans tests/data) : webcam encadrée à 2,7 % / 5,6 %
+    du coin, Sky qui bouge jusqu'en bas de la cam. Avant : rectangle collé au coin de l'image (0 ; 0 ; 25 % ; 27 %)."""
+    import os
+    d = np.load(os.path.join(os.path.dirname(__file__), "data", "cam-vod-0111.npz"))
+    r = find_cam_rect(d["change"].astype(np.float32), d["gx"].astype(np.float32) * 4, d["gy"].astype(np.float32) * 4)
+    assert r is not None
+    for k, v in zip("xywh", (0.027, 0.056, 0.223, 0.219)):
+        assert r[k] == pytest.approx(v, abs=0.006), (k, r)

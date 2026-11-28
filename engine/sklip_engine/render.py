@@ -107,7 +107,7 @@ class MontageSpec:
     mic_speech: list | None = None                 # quand le streamer parle [(début, fin)] (temps de la vidéo) : le micro
                                                    # est coupé entre ses phrases (clavier, souris). None = micro tel quel
     encoder: str | None = None
-    texts: dict = field(default_factory=dict)      # {"enabled", "ace", "killCounter", "pseudo"}
+    texts: dict = field(default_factory=dict)      # {"enabled", "ace", "killCounter", "mates", "pseudo"}
     subtitles: bool = False                         # sous-titres auto mot par mot (français)
     auto_mix: bool = True                           # niveaux cohérents + voix devant + volume final -14 LUFS
     cards: bool = False                             # écran de transition + swoosh avant chaque clip (vidéo YouTube)

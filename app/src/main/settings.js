@@ -39,7 +39,8 @@ const DEFAULTS = {
   pcTest: null,                          // dernier résultat du test du PC
   lastSessionFolder: null,               // dernier stream analysé (ouvert par « Montage »)
   friends: [],                           // amis de confiance (pseudos Twitch) : [{ login, autoAccept }]
-  sceneTypes: {},                        // scènes OBS choisies par le streamer : { « Valorant »: 'jeu', « Just Chatting »: 'discussion', … }
+  sceneTypes: {},
+  discordMates: {},                      // potes choisis pour les phrases Discord : { « bom »: 7 } (proposés en premier)                        // scènes OBS choisies par le streamer : { « Valorant »: 'jeu', « Just Chatting »: 'discussion', … }
 };
 
 function deepMerge(base, over) {

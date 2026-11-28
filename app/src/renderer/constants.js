@@ -1,11 +1,11 @@
 // Listes partagées entre l'accueil, les réglages et l'assistant de départ.
 export const THEMES = [
   { id: 'kills', label: 'Kills / Aces / Clutchs' },
-  { id: 'reactions', label: 'Réactions (clutchs et aces des mates)' },
+  { id: 'reactions', label: 'Réactions des mates' },
   { id: 'drole', label: 'Moments drôles' },
   { id: 'communaute', label: 'Moments communauté' },
   { id: 'discussion', label: 'Discussion (Just Chatting)' },
-  { id: 'bestof', label: 'Best-of du live (1 min ou plus)' },
+  { id: 'bestof', label: 'Best-of du live' },
   { id: 'youtube', label: 'Vidéo YouTube (8–15 min)' },
   { id: 'youtube_partie', label: 'Vidéo YouTube : une partie' },
 ];

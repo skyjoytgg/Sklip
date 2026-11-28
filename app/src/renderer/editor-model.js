@@ -63,7 +63,7 @@ function createProject({ clips = [], streamDuration, fmt = '9x16', bpm = null, v
     volumes: { ...DEFAULT_VOLUMES, ...(volumes || {}) },
     autoMix: true,               // niveaux cohérents, voix devant, volume final -14 LUFS
     cleanMic: false,             // à cocher : micro coupé entre les phrases, plus de clavier ni de souris (Sky 27/11)
-    texts: { subtitles: true, enabled: false, ace: true, killCounter: true, pseudo: '', ...(texts || {}) },
+    texts: { subtitles: true, enabled: false, ace: true, killCounter: true, mates: true, pseudo: '', ...(texts || {}) },
     bgm: { on: false, seed: 0, volume: 1, ...(bgm || {}) },   // musique libre de droits ajoutée (voir planMusic)
   };
 }
@@ -749,6 +749,52 @@ function addVoice(p, id, t, agent) {
   return updateClip(p, id, { voices: [...c.voices, v].sort((a, b) => a.start - b.start) });
 }
 
+/** Partie d'un clip (n°) : « game:3 » ou meta.game de ses moments ; null hors partie. */
+function clipGame(c) {
+  const m = /^game:(\d+)$/.exec((c && c.part) || '');
+  if (m) return Number(m[1]);
+  const g = ((c && c.moments) || []).map((x) => x.meta && x.meta.game).find((x) => Number.isInteger(x));
+  return g === undefined ? null : g;
+}
+
+const SELF = /^(moi|me|you|toi)$/i;
+
+/** Coéquipiers de la partie du clip (session.roster, lu dans le fil des kills) : [{ name, agent, agentName }],
+ *  sans le streamer lui-même (« Moi » ou son pseudo). */
+function teamOf(roster, c, player) {
+  const g = clipGame(c);
+  const entry = (roster || []).find((r) => r.game === g);
+  if (!entry) return [];
+  const me = (player || '').toLowerCase();
+  return entry.players.filter((p) => !SELF.test(p.name) && p.name.toLowerCase() !== me)
+    .map((p) => ({ name: p.name, agent: p.agent, agentName: p.agent_name }));
+}
+
+/** Pseudo de celui qui parle : choisi à la main (v.who), sinon le joueur de cet agent dans la partie. */
+function whoSays(team, v) {
+  if (v.who) return v.who;
+  const p = (team || []).find((x) => x.agent === v.agent);
+  return p ? p.name : null;
+}
+
+/** Texte d'un clutch / ace de mate sur la vidéo : « CLUTCH DE BOM » (comme le moteur, youtube.mate_text). */
+function mateText(m) {
+  const name = ((m.meta && m.meta.player) || '').trim();
+  const word = m.type === 'clutch_mate' ? 'CLUTCH' : 'ACE';
+  return name ? `${word} DE ${name.toUpperCase()}` : `${word} DU MATE`;
+}
+
+/** Coéquipiers triés : d'abord les potes souvent choisis pour Discord (`counts` : { pseudo: nombre }). */
+function rankTeam(team, counts = {}) {
+  return [...(team || [])].sort((a, b) => (counts[b.name] || 0) - (counts[a.name] || 0));
+}
+
+/** Pote probable d'une phrase Discord : celui de la partie que le streamer choisit le plus souvent (ou null). */
+function discordGuess(team, counts = {}) {
+  const best = rankTeam(team, counts)[0];
+  return best && (counts[best.name] || 0) > 0 ? best : null;
+}
+
 function removeVoice(p, id, i) {
   const c = p.clips.find((x) => x.id === id);
   if (!c) return p;
@@ -881,6 +927,7 @@ function fmtTime(s) {
 }
 
 module.exports = {
+  clipGame, teamOf, whoSays, mateText, rankTeam, discordGuess,
   TRACKS, TRACK_LABELS, DEFAULT_VOLUMES, LAYOUTS, MIN_CLIP,
   clipCam, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,

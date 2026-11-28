@@ -155,8 +155,22 @@ function VoiceView({ v, fmt, layout, portrait }) {
 }
 
 /** Répliques des coéquipiers (vocal du jeu) : cocher = l'agent et sa phrase s'affichent sur la vidéo. */
-function VoicePicker({ project, setProject, clip, agents, now }) {
+function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [], mates = {}, onMate = () => {} }) {
   const voices = clip.voices || [];
+  const team = M.rankTeam(rawTeam, mates);                 // les potes de Discord habituels en premier
+  const guess = M.discordGuess(rawTeam, mates);
+  // Un coéquipier choisi par son pseudo : l'agent qu'il joue dans cette partie est mis tout seul (Sky 28/11).
+  const pick = (i, value) => {
+    if (value.startsWith('p:')) {
+      const p = team.find((x) => x.name === value.slice(2));
+      if (p) {
+        if (voices[i] && voices[i].src === 'discord') onMate(p.name);      // retenu pour les prochaines phrases
+        return setProject(M.setVoice(project, clip.id, i, { agent: p.agent, name: p.agentName, who: p.name }));
+      }
+    }
+    const a = agents.find((x) => x.uuid === value);
+    setProject(M.setVoice(project, clip.id, i, { agent: a ? a.uuid : null, name: a ? a.name : '?', who: null }));
+  };
   return (
     <div className="voicepick">
       {!voices.length && <div className="note">Personne n'a parlé dans le vocal du jeu pendant ce clip (ou Sklip ne l'a pas vu).
@@ -166,21 +180,34 @@ function VoicePicker({ project, setProject, clip, agents, now }) {
           <div className="row nowrap">
             <input type="checkbox" checked={!!v.on} title="Afficher sur la vidéo"
               onChange={(e) => setProject(M.setVoice(project, clip.id, i, { on: e.target.checked }))} />
-            <select value={v.agent || ''} onChange={(e) => {
-              const a = agents.find((x) => x.uuid === e.target.value);
-              setProject(M.setVoice(project, clip.id, i, { agent: a ? a.uuid : null, name: a ? a.name : '?' }));
-            }}>
-              {!agents.some((a) => a.uuid === v.agent) && <option value={v.agent || ''}>{v.agent ? v.name || 'Agent ?' : "Choisis l'agent…"}</option>}
-              {agents.map((a) => <option key={a.uuid} value={a.uuid}>{a.name}</option>)}
+            <select value={(() => { const w = M.whoSays(team, v); return w && team.some((p) => p.name === w && p.agent === v.agent) ? `p:${w}` : v.agent || ''; })()}
+              onChange={(e) => pick(i, e.target.value)} title="Choisis le pote : Sklip met l'agent qu'il jouait dans cette partie">
+              {!agents.some((a) => a.uuid === v.agent) && !team.some((p) => p.agent === v.agent) && <option value={v.agent || ''}>{v.agent ? v.name || 'Agent ?' : 'Qui parle ?'}</option>}
+              {team.length > 0 && <optgroup label="Dans cette partie">
+                {team.map((p) => <option key={p.name} value={`p:${p.name}`}>{p.name} — {p.agentName}</option>)}
+              </optgroup>}
+              <optgroup label="Tous les agents">
+                {agents.map((a) => <option key={a.uuid} value={a.uuid}>{a.name}</option>)}
+              </optgroup>
             </select>
             <span className="note">{M.fmtTime(v.start)}{v.src === 'discord' ? ' · Discord' : v.auto ? ' · entendu' : ''}</span>
+            {v.src === 'discord' && !v.agent && guess && (
+              <button className="link" title="Le pote que tu choisis le plus souvent pour Discord"
+                onClick={() => pick(i, `p:${guess.name}`)}>C'est {guess.name} ?</button>)}
             <button className="link" onClick={() => setProject(M.removeVoice(project, clip.id, i))}>Retirer</button>
           </div>
           <input className="voicetext" value={v.text} placeholder="Ce que dit l'agent…"
             onChange={(e) => setProject(M.setVoice(project, clip.id, i, { text: e.target.value }))} />
         </div>))}
       <button className="btn ghost sm" disabled={!agents.length}
-        onClick={() => setProject(M.addVoice(project, clip.id, now, agents[0]))}>+ Faire parler un agent ici</button>
+        onClick={() => {
+          const p = team[0];                    // d'abord le premier coéquipier de la partie, avec son agent
+          const np = M.addVoice(project, clip.id, now, p ? { uuid: p.agent, name: p.agentName } : agents[0]);
+          if (!p) return setProject(np);
+          const c = np.clips.find((x) => x.id === clip.id);
+          const k = c.voices.findIndex((v) => !v.auto && v.agent === p.agent && !v.text && !v.who);
+          setProject(k >= 0 ? M.setVoice(np, clip.id, k, { who: p.name }) : np);
+        }}>+ Faire parler un pote ici</button>
       {!agents.length && <div className="note">Liste des agents indisponible (pas de connexion internet ?).</div>}
     </div>
   );
@@ -220,6 +247,8 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
         {showText && mm.type === 'ace' && project.texts.ace && <div className="pv-text big">ACE</div>}
         {showText && ['multikill', 'kill'].includes(mm.type) && project.texts.killCounter && (
           <div className="pv-text">{mm.meta?.count ? `${mm.meta.count} KILLS` : 'KILL'}{mm.meta?.knives?.length ? <><br />AU COUTEAU</> : null}</div>)}
+        {showText && ['clutch_mate', 'ace_mate'].includes(mm.type) && project.texts.mates !== false && (
+          <div className="pv-text">{M.mateText(mm)}</div>)}
         {clip && clip.friend && <FriendPreview clip={clip} t={clip.start + player.local} playing={player.playing} vertical={vertical} />}
         {clip && (() => {
           const v = M.voiceAt(clip, clip.start + player.local);
@@ -537,6 +566,8 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
   const firstLook = useRef(S.signature(project));
   const [retargeting, setRetargeting] = useState(false);
   const [musicTracks, setMusicTracks] = useState(null);     // musiques libres (pack + « Mes musiques »)
+  const [discordMates, setDiscordMates] = useState({});     // potes choisis pour Discord (réglages) : { bom: 7 }
+  useEffect(() => { api.getSettings().then((s) => setDiscordMates((s && s.discordMates) || {})).catch(() => {}); }, []);
   useEffect(() => { api.listMusic().then(setMusicTracks).catch(() => setMusicTracks([])); }, []);
   // Sauvegarde automatique (1 s après la dernière modification) : rien n'est perdu en fermant l'éditeur.
   useEffect(() => {
@@ -981,6 +1012,12 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
               <div data-tour="voices">
                 <div className="lbl">Ce que disent tes coéquipiers</div>
                 <VoicePicker project={project} setProject={setProject} clip={clip} agents={agents}
+                  team={M.teamOf(session.roster, clip, session.player)} mates={discordMates}
+                  onMate={(name) => {
+                    const next = { ...discordMates, [name]: (discordMates[name] || 0) + 1 };
+                    setDiscordMates(next);
+                    api.updateSettings({ discordMates: { [name]: next[name] } }).catch(() => {});
+                  }}
                   now={Math.round((clip.start + player.local) * 100) / 100} />
               </div>
               <div data-tour="chat">
@@ -1042,6 +1079,8 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                 onChange={(e) => setProject({ ...project, texts: { ...project.texts, ace: e.target.checked } })} /> « ACE »</label>
               <label className="check"><input type="checkbox" checked={project.texts.killCounter}
                 onChange={(e) => setProject({ ...project, texts: { ...project.texts, killCounter: e.target.checked } })} /> Compteur de kills</label>
+              <label className="check"><input type="checkbox" checked={project.texts.mates !== false}
+                onChange={(e) => setProject({ ...project, texts: { ...project.texts, mates: e.target.checked } })} /> Clutch / ace des mates (« CLUTCH DE BOM »)</label>
               <input placeholder="Pseudo (optionnel)" value={project.texts.pseudo}
                 onChange={(e) => setProject({ ...project, texts: { ...project.texts, pseudo: e.target.value } })} />
             </>)}

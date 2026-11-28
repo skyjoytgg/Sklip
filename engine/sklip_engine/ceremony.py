@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .text import is_self, plain as _plain, same_player
+
 BOX = (0.36, 0.10, 0.64, 0.31)     # bannière « CLUTCH » + pseudo dessous (en 1920×1080 : 690–1230, 108–335)
 NAME_LINE = 0.72                   # le pseudo : lignes dans le bas de la zone (lu à 0,9 de la hauteur)
 BEFORE, AFTER = 6.0, 1.5           # s autour du changement de score lu sur les images clés (lu jusqu'à ~4 s après)
@@ -32,11 +34,6 @@ TEAMS = ("DEFENSEURS", "ATTAQUANTS", "DEFENDERS", "ATTACKERS")   # sous « ACE D
 NAMED = ("clutch", "ace")          # bannières d'un seul joueur, avec son pseudo dessous
 NOT_CLUTCH = ("win", "flawless", "thrifty", "team_ace", "closer")   # bannière lue : ce n'était pas un clutch
 
-
-def _plain(s: str) -> str:
-    import unicodedata
-    s = unicodedata.normalize("NFKD", str(s).replace("’", "'")).encode("ascii", "ignore").decode()
-    return " ".join(s.upper().split())
 
 
 def read_ceremony(text: str) -> str | None:
@@ -134,9 +131,8 @@ def is_mine(c: dict, player: str | None, is_alive, kills_in_round: int = 0) -> b
     Pseudo sous la bannière = celui du streamer (ou « Moi ») → oui ; autre pseudo → non (sauf si le streamer cache
     le sien : son vrai pseudo pourrait s'afficher). Sinon : clutch → streamer pas en spectateur ;
     ace → le streamer a fait au moins 4 kills dans le round."""
-    from .killfeed import SELF_WORDS, _name_key, same_player
     same = same_player(c.get("name"), player)
-    hidden = bool(player) and _name_key(player) in SELF_WORDS
+    hidden = is_self(player)
     if same is True:
         return True
     if same is False and not hidden:

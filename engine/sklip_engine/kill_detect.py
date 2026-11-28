@@ -322,6 +322,19 @@ def fine_kill_spans(arr: np.ndarray, fine_fps: float, banner_on: float = BANNER_
     return list(zip(starts, ends))
 
 
+READERS = 4                      # images lues en même temps par ffmpeg (relecture des kills : ~4 fois plus vite)
+
+
+def pmap(fn, items, workers: int = READERS) -> list:
+    """[fn(x) for x in items], plusieurs à la fois (chaque appel lance ffmpeg : le processeur attend surtout)."""
+    items = list(items)
+    if len(items) < 2 or workers < 2:
+        return [fn(x) for x in items]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return list(ex.map(fn, items))
+
+
 def refine_kills(video: str, events: list[KillEvent], fps: float = 4.0, fine_fps: float = REFINE_FPS,
                  banner_on: float = BANNER_ON) -> list[KillEvent]:
     """Relit chaque emblème à 10 images/s (seulement ces 2-3 secondes) pour séparer les kills très rapprochés.
@@ -330,13 +343,17 @@ def refine_kills(video: str, events: list[KillEvent], fps: float = 4.0, fine_fps
         return events
     w, h, _ = _probe(video)
     out: list[KillEvent] = []
-    for g in _groups(events, fps):
+    groups = _groups(events, fps)
+
+    def reread(g):
         a = max(0.0, g[0].t - REFINE_PAD)
         b = g[-1].t + g[-1].duration + REFINE_PAD
         try:
-            banner, _ = _scan_segment(video, w, h, a, b - a, fine_fps, fast=False)
+            return a, _scan_segment(video, w, h, a, b - a, fine_fps, fast=False)[0]
         except Exception:
-            banner = []
+            return a, []
+
+    for g, (a, banner) in zip(groups, pmap(reread, groups)):
         arr = np.array(banner, np.float32)
         spans = fine_kill_spans(arr, fine_fps, banner_on)
         if len(spans) <= len(g):

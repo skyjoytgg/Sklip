@@ -132,3 +132,11 @@ def test_moments_des_mates_et_des_autres_bannieres():
     # Le clutch d'un mate écarte le clutch compté par erreur pour le streamer.
     counted = [Moment("clutch", 75.0, meta={"game": 0, "round": 1, "vs": 3, "t_start": 60.0})]
     assert ceremony.apply_ceremonies(counted, cer, rs, hud, lambda t: True, "SkyjoyTGG") == []
+
+
+def test_texte_clutch_du_mate_sur_la_video():
+    from sklip_engine.overlays import overlay_events
+    m = {"type": "clutch_mate", "t": 10.0, "meta": {"player": "bom", "vs": 2}}
+    ev = overlay_events([m], 0.0, 20.0, {"enabled": True})
+    assert any(e.endswith("CLUTCH DE BOM") for e in ev)
+    assert not overlay_events([m], 0.0, 20.0, {"enabled": True, "mates": False})
