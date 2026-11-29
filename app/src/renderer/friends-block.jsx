@@ -8,9 +8,13 @@ const when = (ms) => new Date(ms).toLocaleString('fr-FR', { day: '2-digit', mont
 export function FriendsBlock({ settings, set }) {
   const [status, setStatus] = useState(null);
   const [pending, setPending] = useState([]);
+  const [invites, setInvites] = useState([]);
   const [add, setAdd] = useState('');
   const friends = settings.friends || [];
-  const refresh = () => { api.friendsStatus().then(setStatus); api.friendsPending().then(setPending); };
+  const refresh = () => {
+    api.friendsStatus().then(setStatus); api.friendsPending().then(setPending);
+    if (api.friendsInvites) api.friendsInvites().then(setInvites);
+  };
   useEffect(() => {
     refresh();
     const offs = [api.onFriendsEvent(refresh), api.onTwitchStatus(refresh)];
@@ -25,9 +29,29 @@ export function FriendsBlock({ settings, set }) {
     setAdd('');
   };
 
+  const mutual = new Set((status && status.mutual) || []);
+  const answer = async (who, yes) => {
+    if (yes && !friends.some((f) => f.login === who)) await setFriends([...friends, { login: who, autoAccept: true }]);
+    await api.friendsInviteAnswer(who, yes);
+    refresh();
+  };
+
   return (
     <>
       <h3>Amis de confiance</h3>
+      {invites.length > 0 && (
+        <div className="field"><label>Ils t'ont ajouté</label>
+          <div>
+            {invites.map((i) => (
+              <div className="row friend friendinvite" key={i.from}>
+                <span><b>{i.from}</b> t'a ajouté dans ses amis Sklip{i.at ? ` (${when(i.at)})` : ''}.</span>
+                <button className="btn sm" onClick={() => answer(i.from, true)}>Ajouter aussi</button>
+                <button className="link" onClick={() => answer(i.from, false)}>Refuser</button>
+              </div>
+            ))}
+            <div className="note">Tant que tu ne l'ajoutes pas, rien n'est échangé avec lui.</div>
+          </div></div>
+      )}
       <p className="note">
         Quand tu fais un ace ou un clutch <b>en chat partagé</b> avec un pote, Sklip récupère <b>sa webcam</b> sur ces quelques secondes
         (son son est déjà sur ta piste Discord) et l'ajoute à ton clip. Ça marche dans les deux sens.
@@ -59,6 +83,9 @@ export function FriendsBlock({ settings, set }) {
           {friends.map((f) => (
             <div className="row friend" key={f.login}>
               <b style={{ minWidth: 140 }}>{f.login}</b>
+              {status && status.ready && (mutual.has(f.login)
+                ? <span className="friendok" title="Vous vous êtes ajoutés tous les deux">✓ t'a ajouté aussi</span>
+                : <span className="friendwaitme" title="Ça marchera quand il t'aura ajouté lui aussi">en attente : il doit t'ajouter</span>)}
               <label className="row" style={{ gap: 6 }}>
                 <input type="checkbox" checked={f.autoAccept !== false}
                   onChange={(e) => setFriends(friends.map((x) => (x.login === f.login ? { ...x, autoAccept: e.target.checked } : x)))} />

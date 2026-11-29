@@ -17,6 +17,7 @@ from .moments import BASE_SCORES, THEMES, Moment
 from .ranking import funny_deaths, rank_moments
 from .rounds import Hud, find_clutches, group_kills, read_hud, rounds_from_scores
 from .selection import select_clips
+from .progress import Stages
 from .stream_folder import create_stream_folder, write_stats_html
 
 SESSION_VERSION = 1
@@ -74,7 +75,7 @@ def _endgames(video: str, cache: str, duration: float, partial_scans) -> list[di
 
 def _kill_events(video: str, scan, cache: str):
     """Kills du streamer, prêts : (événements, kills au couteau, pseudo du streamer ou None)."""
-    events = refine_kills(video, find_kills(scan))     # kills très rapprochés : relecture fine de l'emblème
+    events = refine_kills(video, find_kills(scan), gpu=True)   # kills très rapprochés : relecture fine de l'emblème
     from .killfeed import confirm_kills, drop_menu_kills, knife_kills, player_name
     try:                                                 # emblèmes pâles confirmés par le fil des kills
         events = sorted(events + confirm_kills(video, weak_kill_candidates(scan, events)), key=lambda e: e.t)
@@ -153,23 +154,84 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
                    chat: list[dict] | None = None, agents_dir: str | None = None,
                    known_tracks: dict | None = None) -> dict:
     """Analyse `video` et prépare le dossier du stream. Renvoie la session (aussi écrite dans session.json)."""
-    report = progress or (lambda f, m: None)
     themes = [t for t in (themes or ["kills"]) if t in THEMES] or ["kills"]
     if folder is None:
         folder = create_stream_folder(root, title, date.fromisoformat(day) if day else None)["path"]
     cache = os.path.join(folder, ".sklip")
     os.makedirs(cache, exist_ok=True)
     _, _, duration = _probe(video)
+    stages = Stages(progress or (lambda f, m: None), _plan(duration, cache, partial_scans, capture, known_tracks,
+                                                           chat, agents_dir, _guess_clip_seconds(duration, themes, target)))
+    try:
+        return _analyze(video, root, title, themes, target, extra_moments, extra_stats, folder, scan, hud, capture,
+                        partial_scans, record_started_at, segments, chat, agents_dir, known_tracks, cache, duration,
+                        stages)
+    finally:
+        stages.close()
+
+
+# Durées des étapes, mesurées sur le PC de Sky le 29/11 (VOD de 3 h 20 : 35 min d'analyse sans cache).
+# En secondes par heure de vidéo, ou par seconde de clips proposés pour ce qui est lu clip par clip.
+# Après les optimisations du 29/11 (même VOD : 21 min) : webcam et voix lues pendant l'image (plus d'attente),
+# relecture des kills / bannières / agents ~5 min 20 après l'image, vocal du jeu ~4× plus rapide.
+PER_HOUR = {"image": 175, "moments": 52}      # 3e mesure (kills sur la carte graphique, agents en parallèle) : 16 min
+PER_CLIP_SECOND = {"gamechat": 0.06, "chatread": 0.2, "vocal": 0.12, "discord": 0.3}
+LONG_EXTRA_CLIP_SECONDS = 1150       # best-of + vidéos YouTube ajoutés aux longs lives (~20 min de clips pour 3 h 20)
+
+
+def _guess_clip_seconds(duration, themes, target):
+    """Durée des clips qui seront proposés, avant de les choisir : pour la part de la fin de la barre."""
+    from .moments import BESTOF_MIN_DURATION
+    guess = sum(target_for(target, th) for th in themes)
+    if duration >= BESTOF_MIN_DURATION:
+        guess += LONG_EXTRA_CLIP_SECONDS * min(1.0, duration / 12000)
+    return min(guess, duration)
+
+
+def _plan(duration, cache, partial_scans, capture, known_tracks, chat, agents_dir, clip_seconds):
+    """Part de chaque étape dans la barre d'avancement (voir progress.py)."""
+    h = duration / 3600
+    has = lambda name: os.path.exists(os.path.join(cache, name))
+    image = 0.0 if has("scan.npz") else PER_HOUR["image"] * h
+    if image and partial_scans:
+        # Analyse pendant le live (ou pendant les pauses) : il ne reste que ce qui n'a pas été lu.
+        done = 0.0
+        for sp in partial_scans:
+            try:
+                with open(sp + ".endgame.json", encoding="utf-8") as f:
+                    done = max(done, float(json.load(f).get("end", 0.0)))
+            except (OSError, ValueError, AttributeError):
+                pass
+        image *= max(0.05, 1 - done / duration) if duration else 1.0
+    clips = clip_seconds
+    live_tracks = bool(capture and capture.get("info")) or bool(known_tracks)
+    return [("image", image), ("hud", 3), ("cam", 2),
+            ("sync", 0),                              # calage des pistes : pendant l'image aussi
+            ("voice", 0.0 if has("voice.json") else 10), ("laughs", 0),
+            ("moments", 5 if has("ceremonies-v2.json") and has("roster.json") else PER_HOUR["moments"] * h + 5), ("gamechat", PER_CLIP_SECOND["gamechat"] * clips),
+            ("chatread", PER_CLIP_SECOND["chatread"] * clips if chat else 0),
+            ("vocal", PER_CLIP_SECOND["vocal"] * clips if agents_dir else 0),
+            ("discord", PER_CLIP_SECOND["discord"] * clips if live_tracks else 0), ("focus", 3)]
+
+
+def _analyze(video, root, title, themes, target, extra_moments, extra_stats, folder, scan, hud, capture,
+             partial_scans, record_started_at, segments, chat, agents_dir, known_tracks, cache, duration, stages):
+    step = stages.start
 
     # Lus pendant que l'image est analysée (la carte graphique la décode, le processeur a de la place) :
     # le bandeau du haut (score, joueurs en vie) et les fins de partie (VICTOIRE / DÉFAITE / RR).
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(max_workers=4)
+    pool = ThreadPoolExecutor(max_workers=6)
     hud_file = os.path.join(cache, "hud.npz")
     if hud is None and os.path.exists(hud_file):
         hud = Hud.load(hud_file)
     hud_job = pool.submit(read_hud, video) if hud is None else None
     endgame_job = pool.submit(_endgames, video, cache, duration, partial_scans)
+    # Webcam (a besoin du score : attend le bandeau) et voix du streamer : sur le processeur, pendant que la carte
+    # graphique lit l'image.
+    hud_ready = (lambda: hud) if hud is not None else hud_job.result
+    cam_job = pool.submit(_find_cam, video, cache, duration, hud_ready)
+    listen_job = pool.submit(_listen, video, cache, capture, known_tracks)
 
     # 1. L'image : emblème de kill + mode spectateur (le plus long, gardé en cache).
     scan_file = os.path.join(cache, "scan.npz")
@@ -178,18 +240,20 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
     if scan is None and partial_scans:
         # Analyse pendant le live : la plus grande partie est déjà mesurée, on ne lit que la fin.
         done = Scan.concat([Scan.load(p) for p in partial_scans if os.path.exists(p)])
+        step("image", "Analyse de l'image", timed=False)
         rest = scan_video(video, start=done.end, duration=max(0.0, duration - done.end), gpu=True,
-                          progress=lambda f, m: report(0.02 + 0.83 * f, m)) if duration - done.end > 1 else None
+                          progress=stages.sub) if duration - done.end > 1 else None
         scan = Scan.concat([done] + ([rest] if rest is not None else []))
         scan.save(scan_file)
     if scan is None:
-        scan = scan_video(video, gpu=True, progress=lambda f, m: report(0.02 + 0.83 * f, m))   # carte graphique si possible
+        step("image", "Analyse de l'image", timed=False)
+        scan = scan_video(video, gpu=True, progress=stages.sub)   # carte graphique si possible
         scan.save(scan_file)
     # Les kills (relecture fine, menu d'achat, couteau) et le pseudo du streamer : en parallèle de la suite.
     kills_job = pool.submit(_kill_events, video, scan, cache)
 
     # 2. Le bandeau du haut : score (rounds, parties) et joueurs en vie (clutchs), lu en même temps que l'image.
-    report(0.86, "Lecture du score et des joueurs en vie")
+    step("hud", "Lecture du score et des joueurs en vie")
     if hud_job is not None:
         hud = hud_job.result()
         hud.save(hud_file)
@@ -199,68 +263,25 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
     roster_job = pool.submit(_roster, video, cache, rounds_from_scores(hud.t, hud.scores),
                              [e.t for e in find_kills(scan)], agents_dir)
 
-    # 2 bis. La webcam du streamer : trouvée toute seule (réglable à la main dans l'éditeur).
-    cam_file = os.path.join(cache, "cam.json")
-    if os.path.exists(cam_file):
-        with open(cam_file, encoding="utf-8") as f:
-            cam = json.load(f).get("cam")
-    else:
-        report(0.9, "Recherche de la webcam")
-        from .camdetect import detect_cam
-        try:
-            in_game = [float(t) for t, s in zip(hud.t, hud.score_left) if s is not None]
-            cam = detect_cam(video, duration, in_game)
-        except Exception:
-            cam = None
-        with open(cam_file, "w", encoding="utf-8") as f:
-            json.dump({"cam": cam}, f)
-
-    # 3. Les pistes audio capturées par Sklip pendant le live, calées sur la vidéo.
-    # Réanalyse : les pistes déjà calées la première fois (session.json) sont reprises telles quelles.
-    tracks = {k: v for k, v in (known_tracks or {}).items() if v and os.path.exists(v.get("path", ""))}
-    if not tracks and capture and capture.get("info") and capture.get("record_started_at"):
-        report(0.95, "Calage des pistes audio")
-        from .audio_capture import tracks_for_video
-        tracks = tracks_for_video(capture["info"], capture["record_started_at"], video)
-
-    # 3 bis. La voix du streamer (piste micro, sinon le son de la vidéo) : quand il parle (pour ne pas couper
-    # un clip au milieu d'une phrase), et ses rires et cris (piste micro seulement). Gardé en cache.
-    voice_file = os.path.join(cache, "voice.json")
-    vocal, speech = [], []
-    cached = None
-    if os.path.exists(voice_file):
-        with open(voice_file, encoding="utf-8") as f:
-            cached = json.load(f)
-        # Version 2 (28/11) : rires et cris cherchés aussi dans le son de la vidéo quand il n'y a pas de piste micro.
-        if cached.get("v", 1) < VOICE_VERSION and not tracks.get("mic"):
-            cached = None
-    if cached is not None:
-        vocal, speech = cached.get("found", []), cached.get("speech", [])
-    else:
-        from .voice import detect_in_track, speech_spans, track_features
-        mic = tracks.get("mic")
-        try:
-            report(0.955, "Écoute de ta voix")
-            src, off = (mic["path"], mic["offset"]) if mic else (video, 0.0)
-            feats = track_features(src)
-            speech = [(round(a + off, 2), round(b + off, 2)) for a, b in speech_spans(*feats)]
-            report(0.958, "Écoute des rires et des cris")
-            # Sans piste micro (VOD, live d'un pote) : dans le son de la vidéo, en plus strict (voice.py, mixed).
-            vocal = detect_in_track(src, offset=off, features=feats, mixed=not mic)
-            with open(voice_file, "w", encoding="utf-8") as f:
-                json.dump({"v": VOICE_VERSION, "found": vocal, "speech": speech}, f, ensure_ascii=False)
-        except Exception:
-            vocal, speech = [], []             # piste illisible : on continue sans
+    # 2 bis / 3. Webcam, pistes audio calées et voix du streamer : lancées dès le début, en même temps que
+    # l'image (optimisation du 29/11 : avant, ~10 min d'attente après l'image sur un live de 3 h 20).
+    step("cam", "Recherche de la webcam")
+    try:
+        cam = cam_job.result()
+    except Exception:
+        cam = None
+    step("voice", "Écoute de ta voix, des rires et des cris")
+    tracks, vocal, speech = listen_job.result()
 
     # 3 ter. Fins de partie : lancées en même temps que le score / la webcam / la voix (voir plus haut), attendues ici.
-    report(0.958, "Recherche des victoires, défaites et RR")
+    step("moments", "Recherche des victoires, défaites et RR")
     try:
         endgames = endgame_job.result()
     except Exception:
         endgames = []
     rounds = rounds_from_scores(hud.t, hud.scores)
     endgames = _rescue_endgames(video, cache, hud, rounds, endgames)
-    report(0.96, "Choix des meilleurs moments")
+    stages.sub(0.3, "Choix des meilleurs moments")
     events, knives, player = kills_job.result()
     pool.shutdown(wait=False)
     kill_times = [round(e.t, 2) for e in events if not e.spectating]
@@ -322,6 +343,10 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
         return select_clips(theme_moments(th), th, targets[th], stream_duration=duration, speech=speech)
 
     clips = {th: [c.to_dict() for c in pick(th)] for th in themes}
+    # On connaît maintenant les clips : la fin de la barre (lus clip par clip) est recalée sur leur durée.
+    seen = {(round(c["start"]), round(c["end"])): c["end"] - c["start"] for th in clips for c in clips[th]}
+    stages.replan(dict(_plan(duration, cache, partial_scans, capture, known_tracks, chat, agents_dir,
+                             clip_seconds=sum(seen.values()))[7:]))
     # Chat écrit du jeu (alliés / ennemis) : lu maintenant pour tous les clips proposés, l'éditeur n'attend plus.
     game_chat = {"spans": [], "messages": []}
     chat_file = os.path.join(cache, "gamechat.json")
@@ -332,8 +357,8 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
             with open(chat_file, encoding="utf-8") as f:
                 cached = json.load(f)
         in_game = [c for th in clips for c in clips[th]]       # hors jeu : rien à lire, vite passé
-        report(0.966, "Lecture du chat du jeu")
-        game_chat = chat_for_clips(video, in_game, cached, progress=lambda f: report(0.966 + 0.004 * f, "Lecture du chat du jeu"))
+        step("gamechat", "Lecture du chat du jeu")
+        game_chat = chat_for_clips(video, in_game, cached, progress=stages.sub)
         with open(chat_file, "w", encoding="utf-8") as f:
             json.dump(game_chat, f, ensure_ascii=False)
     except Exception:
@@ -353,8 +378,9 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
             s0 = max(0.0, a - off)
             return [{"start": s0 + off + w.start, "end": s0 + off + w.end, "text": w.text}
                     for w in transcribe(src, s0, b - off)]
+        step("chatread", "Messages du chat lus à voix haute")
         attach_chat([c for th in clips for c in clips[th]], chat, words_of,
-                    progress=lambda f: report(0.97 + 0.01 * f, "Messages du chat lus à voix haute"))
+                    progress=stages.sub)
     # Vocal du jeu : quel coéquipier parle (icône de son agent en bas à gauche) et ce qu'il dit (piste du jeu).
     # Répliques proposées dans l'éditeur (agent en grand + texte façon BD), pas affichées d'office.
     if agents_dir:
@@ -369,8 +395,9 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
                     for w in _tr(src, s0, b - off)]
         game_clips = [c for th in clips for c in clips[th]]
         from .voicechat import own_agents
+        step("vocal", "Vocal du jeu : qui parle")
         attach_voices(game_clips, video, agents_dir, game_words, speech=speech if tracks.get("mic") else None,
-                      progress=lambda f: report(0.98, "Vocal du jeu : qui parle"), own=own_agents(roster, player))
+                      progress=stages.sub, own=own_agents(roster, player))
     # Discord : les phrases des potes sont proposées, le streamer choisit l'agent qui les dit (pas d'icône à lire).
     discord_track = tracks.get("discord")
     if discord_track:
@@ -382,11 +409,12 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
             s0 = max(0.0, a - off)
             return [{"start": s0 + off + w.start, "end": s0 + off + w.end, "text": w.text}
                     for w in _trd(discord_track["path"], s0, b - off)]
+        step("discord", "Discord : ce que disent tes potes")
         attach_discord([c for th in clips for c in clips[th]], discord_words,
-                       progress=lambda f: report(0.98, "Discord : ce que disent tes potes"))
+                       progress=stages.sub)
     # « Cam en grand » : centrée sur le visage du streamer (ce qui bouge dans la webcam).
     from .camfocus import add_focus
-    report(0.98, "Cadrage des clips webcam")
+    step("focus", "Cadrage des clips webcam")
     focus_cache: dict = {}                         # un clip présent dans deux thèmes n'est regardé qu'une fois
     for th in clips:
         add_focus(video, clips[th], cam, focus_cache)
@@ -421,8 +449,62 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
     with open(os.path.join(folder, "stats.json"), "w", encoding="utf-8") as f:
         json.dump({"title": title, "stats": stats}, f, ensure_ascii=False, indent=1)
     write_stats_html(folder, title, stats, [m.to_dict() for m in moments if m.type != "kill"])
-    report(1.0, "Terminé")
+    stages.finish()
     return session
+
+
+def _find_cam(video, cache, duration, hud_ready):
+    """La webcam du streamer : trouvée toute seule (réglable à la main dans l'éditeur). Gardée en cache."""
+    cam_file = os.path.join(cache, "cam.json")
+    if os.path.exists(cam_file):
+        with open(cam_file, encoding="utf-8") as f:
+            return json.load(f).get("cam")
+    from .camdetect import detect_cam
+    try:
+        hud = hud_ready()
+        in_game = [float(t) for t, s in zip(hud.t, hud.score_left) if s is not None]
+        cam = detect_cam(video, duration, in_game)
+    except Exception:
+        cam = None
+    with open(cam_file, "w", encoding="utf-8") as f:
+        json.dump({"cam": cam}, f)
+    return cam
+
+
+def _listen(video, cache, capture, known_tracks):
+    """Pistes audio capturées par Sklip (calées sur la vidéo), puis la voix du streamer : quand il parle (pour ne pas
+    couper un clip au milieu d'une phrase), ses rires et ses cris. Renvoie (tracks, vocal, speech). Gardé en cache."""
+    # Réanalyse : les pistes déjà calées la première fois (session.json) sont reprises telles quelles.
+    tracks = {k: v for k, v in (known_tracks or {}).items() if v and os.path.exists(v.get("path", ""))}
+    if not tracks and capture and capture.get("info") and capture.get("record_started_at"):
+        from .audio_capture import tracks_for_video
+        try:
+            tracks = tracks_for_video(capture["info"], capture["record_started_at"], video)
+        except Exception:
+            tracks = {}
+    voice_file = os.path.join(cache, "voice.json")
+    cached = None
+    if os.path.exists(voice_file):
+        with open(voice_file, encoding="utf-8") as f:
+            cached = json.load(f)
+        # Version 2 (28/11) : rires et cris cherchés aussi dans le son de la vidéo quand il n'y a pas de piste micro.
+        if cached.get("v", 1) < VOICE_VERSION and not tracks.get("mic"):
+            cached = None
+    if cached is not None:
+        return tracks, cached.get("found", []), cached.get("speech", [])
+    from .voice import detect_in_track, speech_spans, track_features
+    mic = tracks.get("mic")
+    try:
+        src, off = (mic["path"], mic["offset"]) if mic else (video, 0.0)
+        feats = track_features(src)
+        speech = [(round(a + off, 2), round(b + off, 2)) for a, b in speech_spans(*feats)]
+        # Sans piste micro (VOD, live d'un pote) : dans le son de la vidéo, en plus strict (voice.py, mixed).
+        vocal = detect_in_track(src, offset=off, features=feats, mixed=not mic)
+        with open(voice_file, "w", encoding="utf-8") as f:
+            json.dump({"v": VOICE_VERSION, "found": vocal, "speech": speech}, f, ensure_ascii=False)
+    except Exception:
+        vocal, speech = [], []             # piste illisible : on continue sans
+    return tracks, vocal, speech
 
 
 def retarget(folder: str, theme: str, target: float, progress=None) -> dict:

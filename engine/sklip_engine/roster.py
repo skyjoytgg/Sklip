@@ -181,12 +181,23 @@ def scan_roster(video: str, rounds, kill_times: list[float], agents_dir: str | N
         frame = lambda t: _frame(video, t)
     faces = _faces(portraits, int(LINE_H * 1080))
     seen: dict[int, list[tuple[str, str]]] = {}
-    for game, ts in sample_times(rounds, kill_times).items():
-        for t in ts:
+    # Images lues 4 à la fois (chaque lecture lance FFmpeg, ~0,4 s) puis lues une par une (optimisation du 29/11 :
+    # 90 s → ~30 s sur 3 h 20). Par paquets de 16 : peu de mémoire.
+    from .kill_detect import pmap
+
+    def grab(t):
+        try:
+            return frame(t)
+        except Exception:
+            return None
+    todo = [(game, t) for game, ts in sample_times(rounds, kill_times).items() for t in ts]
+    for i in range(0, len(todo), 16):
+        batch = todo[i:i + 16]
+        for (game, _), f in zip(batch, pmap(grab, [t for _, t in batch])):
+            if f is None:
+                continue
             try:
-                f = frame(t)
-                if f is not None:
-                    seen.setdefault(game, []).extend(names_in(f, read, faces))
+                seen.setdefault(game, []).extend(names_in(f, read, faces))
             except Exception:
                 continue
     return build_roster(seen, {p["uuid"]: p["name"] for p in portraits})

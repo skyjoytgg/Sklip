@@ -143,13 +143,16 @@ class FriendService {
     if (!this.relayUrl) return { ready: false, reason: 'server' };
     if (!this.getLogin()) return { ready: false, reason: 'twitch' };
     const st = this.state();
-    return { ready: true, login: this.getLogin(),
+    return { ready: true, login: this.getLogin(), mutual: Object.keys(st.mutual),
       waiting: Object.values(st.sent).map((s) => ({ to: s.to, reason: s.reason, since: s.sentAt || null })),
       outbox: st.outbox.length, offline: !!this.lastError };
   }
 
   friends() { return (this.getSettings().friends || []).filter((f) => f.login); }
-  state() { return { handled: {}, sent: {}, pending: [], outbox: [], tries: {}, ...readJson(this.stateFile, {}) }; }
+  state() {
+    return { handled: {}, sent: {}, pending: [], outbox: [], tries: {}, invites: [], invited: {}, mutual: {}, refusedInvites: {},
+      ...readJson(this.stateFile, {}) };
+  }
   saveState(s) { writeJson(this.stateFile, s); }
 
   /** Relevés du chat partagé (faits par CE Sklip pendant les lives de son streamer). */
@@ -271,6 +274,60 @@ class FriendService {
 
   pending() { return this.state().pending; }
 
+  /** Potes qui m'ont ajouté alors que je ne les ai pas (encore) : [{ from, at }]. */
+  invites() {
+    const mine = new Set(this.friends().map((f) => login(f.login)));
+    return this.state().invites.filter((i) => !mine.has(i.from));
+  }
+
+  /** Réponse à « X t'a ajouté » : ajouté aussi (l'appli a déjà mis X dans les amis) ou refusé (plus proposé ensuite). */
+  answerInvite(who, accepted) {
+    const l = login(who);
+    const st = this.state();
+    st.invites = st.invites.filter((i) => i.from !== l);
+    if (accepted) { st.mutual[l] = true; delete st.refusedInvites[l]; } else st.refusedInvites[l] = this.now();
+    this.saveState(st);
+  }
+
+  /** Prévient chaque nouveau pote ajouté (une fois) ; un pote retiré puis remis est prévenu à nouveau. */
+  async _sendInvites(box) {
+    const me = login(this.getLogin());
+    const st = this.state();
+    const mine = new Set(this.friends().map((f) => login(f.login)));
+    let changed = false;
+    for (const l of Object.keys(st.invited)) {
+      if (!mine.has(l)) { delete st.invited[l]; delete st.mutual[l]; changed = true; }
+    }
+    for (const l of mine) {
+      if (st.invited[l] || l === me) continue;
+      try {
+        await box.sendInvite(me, l);
+        st.invited[l] = this.now();
+        changed = true;
+      } catch (e) {
+        this.log.warn(`Amis : prévenir ${l} plus tard :`, e.message || e);
+        break;                                            // pas d'internet : on réessaiera à la prochaine minute
+      }
+    }
+    if (changed) this.saveState(st);
+  }
+
+  /** « X m'a ajouté » : si X est déjà dans mes amis, c'est réciproque ; sinon je le vois et je choisis. */
+  async _receiveInvites(box, invites) {
+    const mine = new Set(this.friends().map((f) => login(f.login)));
+    for (const m of invites) {
+      const from = login(m.from);
+      const st = this.state();
+      if (mine.has(from)) st.mutual[from] = true;
+      else if (!st.refusedInvites[from] && !st.invites.some((i) => i.from === from)) {
+        st.invites.push({ from, at: m.sentAt || this.now() });
+        this.notify('friend-invite', { from });
+      }
+      this.saveState(st);
+      await box.dropInvite(from, login(this.getLogin())).catch(() => {});
+    }
+  }
+
   async accept(id) {
     const st = this.state();
     const req = st.pending.find((p) => p.id === id);
@@ -354,8 +411,12 @@ class FriendService {
       // 0. Demandes qui n'avaient pas pu partir (pas d'internet à la fin du live).
       for (const o of this.state().outbox) await this._send([o.req], o.folder);
       this._expire();
-      const inbox = await box.inbox();
+      await this._sendInvites(box);
+      const all = await box.inbox();
       this.lastError = null;
+      const isInvite = (m) => m.kind === 'reply' && m.type === 'invite';
+      await this._receiveInvites(box, all.filter(isInvite));
+      const inbox = all.filter((m) => !isInvite(m));
       const friends = new Map(this.friends().map((f) => [login(f.login), f]));
       // 1. Demandes de mes potes.
       for (const req of inbox.filter((m) => m.kind === 'request')) {

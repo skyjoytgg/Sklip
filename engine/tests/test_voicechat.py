@@ -85,3 +85,28 @@ def test_sa_propre_voix_jamais_proposee_meme_sans_micro(tmp_path, monkeypatch):
     clips = [{"start": 5.0, "end": 20.0, "moments": [{"type": "kill", "t": 9, "meta": {"game": 0}}]}]
     vc.attach_voices(clips, "v", str(tmp_path), lambda a, b: words, own=vc.own_agents(roster, "SkyjoyTGG"))
     assert [(v["agent"], v["text"]) for v in clips[0]["voices"]] == [("u0", "bien joué")]
+
+
+def test_chaque_passage_lu_une_fois_et_transcrit_seulement_quand_ca_parle(tmp_path, monkeypatch):
+    """Optimisation du 29/11 : Kills et vidéo YouTube reprennent le même passage → une seule lecture ; et seuls les
+    moments où l'icône d'un coéquipier est allumée sont transcrits."""
+    from sklip_engine import voicechat as vc
+    fake_agents(tmp_path)
+    scans, heard = [], []
+    def scan(video, a, b, tpls):
+        scans.append((a, b))
+        return [(t, "u0") for t in (30.0, 30.5, 31.0) if a <= t < b]
+    monkeypatch.setattr(vc, "scan_speakers", scan)
+    words = [{"start": 30.1, "end": 30.4, "text": "il"}, {"start": 30.5, "end": 30.9, "text": "est"},
+             {"start": 31.0, "end": 31.3, "text": "low"}]
+    def tr(a, b):
+        heard.append((a, b))
+        return [w for w in words if a <= w["start"] < b]
+    clips = [{"start": 20.0, "end": 40.0}, {"start": 25.0, "end": 45.0}, {"start": 20.0, "end": 40.0},
+             {"start": 100.0, "end": 110.0}, {"start": 0.0, "end": 50.0, "layout": "cam_full"}]
+    vc.attach_voices(clips, "v", str(tmp_path), tr)
+    assert scans == [(20.0, 45.0), (100.0, 110.0)]           # 20–40, 25–45 et le doublon : une seule lecture
+    assert heard == [(29.0, 32.5)]                           # pas les 35 s de clips : seulement autour de la parole
+    assert [v["text"] for v in clips[0]["voices"]] == ["il est low"]
+    assert clips[1]["voices"] == clips[0]["voices"] and clips[1]["voices"] is not clips[0]["voices"]
+    assert "voices" not in clips[3] and "voices" not in clips[4]

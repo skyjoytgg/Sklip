@@ -118,8 +118,12 @@ test('aller-retour complet via le serveur Sklip', async () => {
   assert.deepStrictEqual([reactions[0].friend, reactions[0].offset], ['kamel', 86.2]);
   assert.strictEqual(fs.statSync(reactions[0].file).size, 2_500_000);
   assert.strictEqual(sky.events[0].type, 'reaction-received');
-  assert.strictEqual(store.messages.size, 0);               // tout est effacé du serveur
+  // tout est effacé du serveur (reste seulement « Sky t'a ajouté », que Kamel lira à son prochain passage)
+  assert.deepStrictEqual([...store.messages.keys()], ['inv-sky-kamel']);
   assert.strictEqual(store.parts.size, 0);
+  await kamel.svc.tick();
+  assert.strictEqual(store.messages.size, 0);
+  assert.deepStrictEqual(kamel.svc.status().mutual, ['sky']);
 
   // Dans l'éditeur : la réaction va sur le clip de l'ace, en incrustation.
   let p = M.createProject({ clips: [{ start: 92, end: 118 }, { start: 300, end: 320 }] });
@@ -280,4 +284,57 @@ test("pote qui n'ouvre pas Sklip pendant 7 jours : demande expirée", async () =
   await sky.svc.tick();
   assert.strictEqual(sky.events[0].status, 'expired');
   assert.deepStrictEqual(sky.svc.status().waiting, []);
+});
+
+test("un pote m'ajoute : je le vois, je l'ajoute aussi ou je refuse", async () => {
+  const { store, mk } = await setup();
+  const skySettings = { friends: [] };
+  const sky = mk('sky', skySettings);
+  const kamel = mk('kamel', { friends: [{ login: 'sky', autoAccept: true }] });
+  const lea = mk('lea', { friends: [{ login: 'sky', autoAccept: true }] });
+  await kamel.svc.tick();                                   // Kamel ajoute Sky : son Sklip prévient celui de Sky
+  await lea.svc.tick();
+  await kamel.svc.tick();                                   // une seule fois
+  await sky.svc.tick();
+  assert.deepStrictEqual(sky.svc.invites().map((i) => i.from).sort(), ['kamel', 'lea']);
+  assert.deepStrictEqual(sky.events.filter((e) => e.type === 'friend-invite').map((e) => e.from).sort(), ['kamel', 'lea']);
+  assert.strictEqual([...store.messages.values()].filter((m) => m.id.startsWith('inv-')).length, 0);   // effacé du serveur
+  await sky.svc.tick();
+  assert.strictEqual(sky.events.filter((e) => e.type === 'friend-invite').length, 2);                 // pas re-prévenu
+
+  skySettings.friends = [{ login: 'kamel', autoAccept: true }];   // « Ajouter aussi » (l'appli met Kamel dans les amis)
+  sky.svc.answerInvite('kamel', true);
+  sky.svc.answerInvite('lea', false);                       // « Refuser »
+  assert.deepStrictEqual(sky.svc.invites(), []);
+  assert.deepStrictEqual(sky.svc.status().mutual, ['kamel']);
+  await sky.svc.tick();                                     // Sky prévient Kamel à son tour : réciproque chez lui aussi
+  await kamel.svc.tick();
+  assert.deepStrictEqual(kamel.svc.status().mutual, ['sky']);
+  assert.deepStrictEqual(kamel.svc.invites(), []);
+  assert.strictEqual(kamel.events.filter((e) => e.type === 'friend-invite').length, 0);
+
+  // Léa refusée : même si elle retire puis remet Sky, elle n'est plus proposée.
+  const lea2 = mk('lea', { friends: [] });
+  await lea2.svc.tick();
+  const lea3 = mk('lea', { friends: [{ login: 'sky', autoAccept: true }] });
+  await lea3.svc.tick();
+  await sky.svc.tick();
+  assert.deepStrictEqual(sky.svc.invites(), []);
+});
+
+test('un pote retiré puis remis est prévenu à nouveau ; les Sklip d\u2019avant ignorent le message', async () => {
+  const { store, mk } = await setup();
+  const settings = { friends: [{ login: 'kamel', autoAccept: true }] };
+  const sky = mk('sky', settings);
+  await sky.svc.tick();
+  assert.ok(store.messages.has('inv-sky-kamel'));
+  store.messages.delete('inv-sky-kamel');
+  settings.friends = [];
+  await sky.svc.tick();
+  settings.friends = [{ login: 'kamel', autoAccept: true }];
+  await sky.svc.tick();
+  const m = store.messages.get('inv-sky-kamel');
+  assert.ok(m);
+  assert.strictEqual(m.kind, 'reply');                      // le serveur ne connaît que demandes et réponses
+  assert.deepStrictEqual(JSON.parse(m.body), { id: 'inv-sky-kamel', type: 'invite' });
 });

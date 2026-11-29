@@ -3,6 +3,10 @@ import { DEMO_SESSION, DEMO_JOURNAL, DEMO_LIVES, demoLive } from './demo-data.js
 const progressCbs = new Set();
 const twitchCbs = new Set();
 let twitchState = { connected: false };
+const demoRecStart = Date.now() - (72 * 60 + 14) * 1000;
+let demoInvites =[{ from: 'goomsii', at: Date.now() - 2 * 3600e3 }];
+const demoStorage = { root: 'C:/Users/sky/Documents/Sklip'.replace(/\//g, '\\'), isDefault: true, old: [], recording: false, drives: [
+  { letter: 'C', root: 'C:\\', free: 38e9, total: 500e9 }, { letter: 'D', root: 'D:\\', free: 1.2e12, total: 2e12 }] };
 const mock = (() => {
   let settings = {
     obs: { url: 'ws://127.0.0.1:4455', password: '', autoRecord: true },
@@ -137,7 +141,24 @@ const mock = (() => {
       { id: 'markers', label: 'Marqueurs', level: 'ok', detail: 'Prêts : touche F9 et Stream Deck.' }] }),
     onObsState: noop, onObsEvent: noop, onObsError: noop,
     onEngineProgress: (cb) => { progressCbs.add(cb); return () => progressCbs.delete(cb); },
-    friendsStatus: async () => ({ ready: true, login: 'sky' }),
+    friendsStatus: async () => ({ ready: true, login: 'sky', mutual: ['kamel'] }),
+    friendsInvites: async () => demoInvites,
+    friendsInviteAnswer: async (who) => { demoInvites = demoInvites.filter((i) => i.from !== who); },
+    recordingStatus: async () => {   // Aperçu : enregistrement en cours depuis 1 h 12, niveaux qui bougent
+      const w = (a) => Math.max(0, a * (0.5 + 0.5 * Math.sin(Date.now() / 300 + a * 9)));
+      return { obsConnected: true, recording: true, since: demoRecStart, markers: 2, scene: { name: 'Valorant', type: 'jeu' },
+        captureEnabled: true, capturing: true, captureAge: 800, free: 250e9, analysisMode: 'end_of_stream',
+        capture: { at: Date.now() / 1000, tracks: {
+          game: { source: 'VALORANT-Win64-Shipping.exe', level: w(0.3), seconds: 4300, heard_ago: 0.2 },
+          mic: { source: 'micro par défaut', level: w(0.15), seconds: 4300, heard_ago: 1.1 },
+          discord: { source: 'Discord.exe', level: w(0.05), seconds: 4300, heard_ago: 12 },
+          music: { source: null, level: 0, seconds: 4300, heard_ago: null } } } };
+    },
+    storageInfo: async () => ({ ...demoStorage, root: settings.libraryRoot || demoStorage.root, isDefault: !settings.libraryRoot }),
+    storageChoose: async (choice) => {
+      settings = merge(settings, { libraryRoot: choice === 'browse' ? 'E:\\Montages\\Sklip' : `${choice}Sklip` });
+      return { ...demoStorage, root: settings.libraryRoot, isDefault: false, old: [demoStorage.root] };
+    },
     friendsForClip: async () => ['kamel'],
     friendsPending: async () => [{ id: 'kamel-sky-1', from: 'kamel', reason: 'ace', wall_start: Date.now() - 3600e3 }],
     friendsAccept: async () => {}, friendsRefuse: async () => {},

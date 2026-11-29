@@ -32,15 +32,16 @@ const DEFAULTS = {
   chatKeywords: ['LUL', 'KEKW', 'OMEGALUL', 'mdr', 'ptdr'],
   markerHotkey: 'F9',
   retentionDays: 7,
-  libraryRoot: null,                     // par défaut : Documents/Sklip
+  libraryRoot: null,                     // par défaut : Documents/Sklip (disque choisi dans Réglages : « D:\Sklip »)
+  oldLibraryRoots: [],                   // dossiers d'avant un changement de disque : leurs lives restent dans Sklip
   firstRunDone: false,                   // assistant de départ terminé (ou passé)
   editorTourDone: false,                 // bulles guidées de l'éditeur vues (ou passées)
   editorTourVersion: 0,                  // version du tuto vue (nouvelles étapes montrées seules ensuite)
   pcTest: null,                          // dernier résultat du test du PC
   lastSessionFolder: null,               // dernier stream analysé (ouvert par « Montage »)
   friends: [],                           // amis de confiance (pseudos Twitch) : [{ login, autoAccept }]
-  sceneTypes: {},
-  discordMates: {},                      // potes choisis pour les phrases Discord : { « bom »: 7 } (proposés en premier)                        // scènes OBS choisies par le streamer : { « Valorant »: 'jeu', « Just Chatting »: 'discussion', … }
+  sceneTypes: {},                        // scènes OBS choisies par le streamer : { « Valorant »: 'jeu', « Just Chatting »: 'discussion', … }
+  discordMates: {},                      // potes choisis pour les phrases Discord : { « bom »: 7 } (proposés en premier)
 };
 
 function deepMerge(base, over) {

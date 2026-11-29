@@ -24,6 +24,8 @@ GAP = 1.0                   # deux détections à moins d'1 s : la même prise d
 WORD_MARGIN = 0.4           # un mot est attribué à l'agent qui parle à ce moment (± 0,4 s)
 PHRASE_GAP = 0.9            # silence qui coupe deux répliques
 MIN_WORDS = 2
+TALK_PAD = 1.0              # transcription : 1 s avant / après chaque prise de parole (début et fin des mots)
+TALK_JOIN = 3.0             # deux prises de parole à moins de 3 s : transcrites d'un coup (Whisper aime le contexte)
 
 
 def load_agents(agents_dir: str) -> list[dict]:
@@ -56,10 +58,13 @@ def speakers_in(roi: np.ndarray, tpls, scale: float = 1.0) -> list[tuple[str, fl
     import cv2
     zone = roi.astype(np.float32)
     found = []
+    x0, x1 = int(ICON_X[0] * 1080 * scale), int(ICON_X[1] * 1080 * scale) + 1
     for a, t, m in tpls:
-        r = np.nan_to_num(cv2.matchTemplate(zone, t, cv2.TM_CCOEFF_NORMED, mask=m), nan=0.0, posinf=0.0, neginf=0.0)
-        x0, x1 = int(ICON_X[0] * 1080 * scale), int(ICON_X[1] * 1080 * scale) + 1
-        col = r[:, x0:x1]
+        # Seules les positions x0 ≤ x < x1 comptent : on ne compare que la bande utile (même résultat, ~4× plus vite).
+        band = zone[:, x0:x1 + t.shape[1] - 1]
+        if band.shape[1] < t.shape[1] or band.shape[0] < t.shape[0]:
+            continue
+        col = np.nan_to_num(cv2.matchTemplate(band, t, cv2.TM_CCOEFF_NORMED, mask=m), nan=0.0, posinf=0.0, neginf=0.0)
         if not col.size:
             continue
         y, x = np.unravel_index(np.argmax(col), col.shape)
@@ -80,16 +85,18 @@ def scan_speakers(video: str, start: float, end: float, tpls, fps: float = SCAN_
     x0, x1 = int(ZONE_X[0] * H), int(ZONE_X[1] * H)
     y0, y1 = int(ZONE_Y[0] * H), int(ZONE_Y[1] * H)
     w, h = x1 - x0, y1 - y0
-    cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-i", video, "-t", f"{end - start:.3f}", "-an",
+    # « noref » : les images que rien n'utilise ne sont pas décodées (2 images/s suffisent), ~25 % plus rapide.
+    cmd = ["ffmpeg", "-v", "error", "-skip_frame", "noref", "-ss", f"{max(0.0, start):.3f}", "-i", video,
+           "-t", f"{end - start:.3f}", "-an",
            "-vf", f"fps={fps},scale=-2:{H},crop={w}:{h}:{x0}:{y0}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     raw = subprocess.run(cmd, capture_output=True).stdout
     n = len(raw) // (w * h * 3)
     frames = np.frombuffer(raw[:n * w * h * 3], np.uint8).reshape(n, h, w, 3)
-    out = []
-    for i in range(n):
-        for uuid, _, _ in speakers_in(frames[i], tpls):
-            out.append((round(start + i / fps, 2), uuid))
-    return out
+    # Les images sont comparées en parallèle (OpenCV libère le processeur aux autres fils) : même résultat, plus vite.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, min(8, (os.cpu_count() or 2) // 2))) as pool:
+        found = list(pool.map(lambda f: speakers_in(f, tpls), frames))
+    return [(round(start + i / fps, 2), uuid) for i, f in enumerate(found) for uuid, _, _ in f]
 
 
 def speaking_spans(dets: list[tuple[float, str]], fps: float = SCAN_FPS) -> list[dict]:
@@ -171,24 +178,46 @@ def attach_voices(clips: list[dict], video: str, agents_dir: str | None, transcr
         return
     tpls = templates(agents, round(ICON * 1080))
     names = {a["uuid"]: a["name"] for a in agents}
-    done: dict = {}
-    for n, c in enumerate(clips):
+    game = [c for c in clips if c.get("layout") != "cam_full"]      # passage discussion : pas de vocal du jeu
+    # Optimisation du 29/11 (12 min → quelques minutes sur 3 h 20) : les thèmes reprennent souvent les mêmes passages
+    # (Kills, best-of, vidéos YouTube) → chaque passage n'est lu qu'une fois ; et on ne transcrit que les moments où
+    # l'icône d'un coéquipier est allumée (avant : le clip entier).
+    parts = merge_spans([(c["start"], c["end"]) for c in game], gap=1.0)
+    spans: list[dict] = []
+    words: list[dict] = []
+    for n, (a, b) in enumerate(parts):
         if progress:
-            progress(n / max(1, len(clips)))
-        if c.get("layout") == "cam_full":
-            continue                                   # passage discussion : pas de vocal du jeu
-        key = (round(c["start"], 2), round(c["end"], 2))
-        if key not in done:
-            try:
-                spans = drop_streamer(speaking_spans(scan_speakers(video, c["start"], c["end"], tpls)), speech or [])
-                me = (own or {}).get(clip_game(c))
-                spans = [s for s in spans if s["agent"] != me]
-                lines = voice_lines(transcribe_clip(c["start"], c["end"]), spans) if spans else []
-            except Exception:
-                lines = []
-            done[key] = [{**ln, "name": names.get(ln["agent"], "?"), "on": False, "auto": True} for ln in lines]
-        if done[key]:
-            c["voices"] = [dict(v) for v in done[key]]
+            progress(n / max(1, len(parts)))
+        try:
+            found = speaking_spans(scan_speakers(video, a, b, tpls))
+        except Exception:
+            found = []
+        spans += found
+    spans = drop_streamer(spans, speech or [])
+    windows = merge_spans([(s["start"] - TALK_PAD, s["end"] + TALK_PAD) for s in spans], gap=TALK_JOIN)
+    for a, b in windows:
+        try:
+            words += transcribe_clip(max(0.0, a), b)
+        except Exception:
+            pass
+    for c in game:
+        me = (own or {}).get(clip_game(c))
+        mine = [s for s in spans if s["agent"] != me and s["end"] > c["start"] and s["start"] < c["end"]]
+        inside = [w for w in words if c["start"] <= (w["start"] + w["end"]) / 2 <= c["end"]]
+        lines = voice_lines(inside, mine) if mine else []
+        if lines:
+            c["voices"] = [{**ln, "name": names.get(ln["agent"], "?"), "on": False, "auto": True} for ln in lines]
+
+
+def merge_spans(spans: list[tuple[float, float]], gap: float = 0.0) -> list[tuple[float, float]]:
+    """Passages qui se touchent (à moins de `gap` s) réunis : [(début, fin)] triés, sans doublon."""
+    out: list[list[float]] = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1] + gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(round(a, 2), round(b, 2)) for a, b in out]
 
 
 # ---------- Discord : Sklip propose les phrases, le streamer choisit l'agent ----------
@@ -211,17 +240,20 @@ def discord_lines(words: list[dict]) -> list[dict]:
 def attach_discord(clips: list[dict], transcribe_clip, progress=None) -> None:
     """Ajoute aux clip["voices"] ce que disent les potes sur Discord (agent à choisir dans l'éditeur).
     transcribe_clip(start, end) → mots de la piste Discord (temps de la vidéo)."""
-    done: dict = {}
-    for n, c in enumerate(clips):
+    # Chaque passage n'est transcrit qu'une fois, même s'il est dans plusieurs thèmes (optimisation du 29/11).
+    parts = merge_spans([(c["start"], c["end"]) for c in clips], gap=1.0)
+    words: list[dict] = []
+    for n, (a, b) in enumerate(parts):
         if progress:
-            progress(n / max(1, len(clips)))
-        key = (round(c["start"], 2), round(c["end"], 2))
-        if key not in done:
-            try:
-                lines = discord_lines(transcribe_clip(c["start"], c["end"]))
-            except Exception:
-                lines = []
-            done[key] = [{**ln, "agent": None, "name": "Discord", "src": "discord", "on": False, "auto": True}
-                         for ln in lines]
-        if done[key]:
-            c["voices"] = sorted((c.get("voices") or []) + [dict(v) for v in done[key]], key=lambda v: v["start"])
+            progress(n / max(1, len(parts)))
+        try:
+            words += transcribe_clip(a, b)
+        except Exception:
+            pass
+    for c in clips:
+        inside = [w for w in words if c["start"] <= (w["start"] + w["end"]) / 2 <= c["end"]]
+        lines = discord_lines(inside)
+        if lines:
+            c["voices"] = sorted((c.get("voices") or []) + [{**ln, "agent": None, "name": "Discord", "src": "discord",
+                                                             "on": False, "auto": True} for ln in lines],
+                                 key=lambda v: v["start"])

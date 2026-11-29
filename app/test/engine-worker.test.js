@@ -1,0 +1,37 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createWorker, engineCommand } = require('../src/main/engine-bridge');
+
+const location = { packaged: false, devEngineDir: path.join(__dirname, '..', '..', 'engine') };
+const hasEngine = fs.existsSync(engineCommand(location).cmd) || engineCommand(location).cmd === 'python';
+
+test('moteur léger : plusieurs demandes, un seul démarrage, relancé s’il s’arrête', { skip: !hasEngine && 'moteur absent' }, async () => {
+  const w = createWorker(location);
+  try {
+    const t0 = Date.now();
+    const [v, th] = await Promise.all([w.run('version'), w.run('themes')]);
+    const first = Date.now() - t0;
+    assert.ok(v.version);
+    assert.ok(th.themes.kills);
+    const t1 = Date.now();
+    for (let i = 0; i < 5; i++) await w.run('version');
+    const five = Date.now() - t1;
+    assert.ok(five < first, `5 commandes (${five} ms) plus rapides qu'un démarrage (${first} ms)`);
+    await assert.rejects(w.run('inconnue'), /inconnue/);
+    w.close();
+    assert.strictEqual(w.running, false);
+    assert.ok((await w.run('version')).version);       // relancé tout seul
+  } finally { w.close(); }
+});
+
+test('moteur léger : se ferme tout seul quand il ne sert plus', { skip: !hasEngine && 'moteur absent' }, async () => {
+  const w = createWorker(location, { idleMs: 200 });
+  try {
+    assert.ok((await w.run('version')).version);
+    assert.strictEqual(w.running, true);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.strictEqual(w.running, false);
+  } finally { w.close(); }
+});

@@ -6,13 +6,14 @@ function percent(a) {
 }
 
 /**
- * Temps restant estimé d'après le temps déjà passé (la lecture de la vidéo avance à peu près régulièrement).
- * Sur la fin (écoute des voix, cadrage), l'avancement n'est plus régulier : « presque fini ».
+ * Temps restant estimé d'après le temps déjà passé : depuis le 29/11 la barre avance au rythme du temps réel
+ * (chaque étape a la part de la barre qu'elle prend en temps), donc l'estimation tient jusqu'au bout.
  */
 function remaining(a, now = Date.now()) {
   if (!a || !a.running) return '';
+  if (a.paused) return 'en pause';
   const f = a.fraction || 0;
-  if (f >= 0.95) return 'presque fini';
+  if (f >= 0.99) return 'presque fini';
   const elapsed = (now - (a.startedAt || now)) / 1000;
   if (f < 0.03 || elapsed < 20) return 'calcul du temps restant…';
   const left = (elapsed * (1 - f)) / f;

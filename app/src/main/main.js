@@ -4,7 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Notification, g
 const path = require('node:path');
 const fs = require('node:fs');
 const { ObsWatcher } = require('./obs-watcher');
-const { runEngine } = require('./engine-bridge');
+const { runEngine, engineCommand, createWorker } = require('./engine-bridge');
 const { Settings, themeTargets } = require('./settings');
 const { TwitchAuth, TwitchLive } = require('./twitch');
 const tm = require('./twitch-moments');
@@ -32,6 +32,8 @@ const lives = require('./lives');
 const { readCam, readScenes, READ_ZONES } = require('./obs-scenes');
 const { buildSegments, sameCam } = require('./segments');
 const precheck = require('./precheck');
+const storage = require('./storage');
+const { createQueue, createPauser } = require('./analysis-control');
 
 let win = null;
 let obs = null;
@@ -41,6 +43,19 @@ let twitchLive = null;
 let obsTimes = { recordStartedAt: null, recordStoppedAt: null };
 let markers = [];          // appuis sur le raccourci marqueur pendant l'enregistrement : [{ at, source }]
 let analysisRunning = null;
+// Une analyse à la fois (les autres attendent) ; gelée pendant un enregistrement OBS (analysis-control.js).
+const analysisQueue = createQueue({ onChange: () => pushAnalysisState() });
+const analysisPause = createPauser({
+  setPaused: (pid, paused) => runEngine(engineLocation(), 'pause', { pid, paused }),
+  onChange: (st) => {
+    if (analysisRunning) {
+      log.info(st.paused ? 'Analyse en pause (enregistrement en cours)' : 'Analyse reprise');
+      jadd('analysis', st.paused ? 'Analyse précédente en pause pendant l’enregistrement' : 'Analyse précédente reprise', {});
+    }
+    pushAnalysisState();
+  },
+});
+function setAnalysisPaused(paused) { analysisPause.want(paused); pushAnalysisState(); }
 let markerService = null;
 let audioCapture = null;
 let liveAnalyzer = null;   // mode « pendant le stream »   // { folder, done: Promise<info> } pendant un enregistrement OBS
@@ -112,28 +127,46 @@ const engineLocation = () => ({
 });
 
 const libraryRoot = () => settings.get().libraryRoot || path.join(app.getPath('documents'), 'Sklip');
+const defaultRoot = () => path.join(app.getPath('documents'), 'Sklip');
+/** Dossier actuel de Sklip puis les anciens (avant un changement de disque) : leurs lives restent visibles. */
+const libraryRoots = () => storage.allRoots(libraryRoot(), [...(settings.get().oldLibraryRoots || []), defaultRoot()]);
+const streamsDirs = () => libraryRoots().map((r) => path.join(r, 'Streams'));
 
 /** Musiques libres de droits : le pack de Sklip + « Mes musiques » (durée lue par le moteur, gardée en cache). */
 async function listMusic() {
   const pack = musicLib.packDir({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: path.join(__dirname, '..', '..') });
   const files = [...musicLib.audioFiles(pack), ...musicLib.audioFiles(musicLib.userDir(libraryRoot()))];
   if (!files.length) return [];
-  const r = await runEngine(engineLocation(), 'music-scan', { files, cache: path.join(app.getPath('userData'), 'musiques.json') });
+  const r = await lightEngine().run('music-scan', { files, cache: path.join(app.getPath('userData'), 'musiques.json') });
   return r.tracks.map((t) => ({ ...t, mine: !path.resolve(t.file).toLowerCase().startsWith(path.resolve(pack).toLowerCase() + path.sep) }));
 }
+
+// Petites commandes (éditeur, miniatures…) : moteur qui reste ouvert, réponse sans ~1 s de démarrage (29/11).
+// Les grosses (analyse, export, capture…) gardent leur propre processus : pause, priorité basse, journal.
+const LIGHT_COMMANDS = new Set(['thumb', 'thumbnail', 'focus', 'transcribe', 'game-chat', 'music-scan', 'select',
+  'themes', 'version', 'encoder', 'bpm']);
+let engineWorker = null;
+const lightEngine = () => engineWorker || (engineWorker = createWorker(engineLocation(), { log: (m) => log.warn(m) }));
 
 /** Lance une commande du moteur (avec avancement envoyé à l'interface) et note les erreurs dans le journal. */
 async function engine(command, params = {}) {
   log.info(`Moteur : ${command}`);
   const t0 = Date.now();
   try {
+    if (LIGHT_COMMANDS.has(command)) {
+      const r = await lightEngine().run(command, params, (p) => send('engine:progress', { command, ...p }));
+      log.info(`Moteur : ${command} terminé en ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      return r;
+    }
     const r = await runEngine(engineLocation(), command, params, (p) => {
       if (command === 'analyze' && analysisRunning) Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
       send('engine:progress', { command, ...p });
-    });
+    }, command === 'analyze' ? (pid) => analysisPause.attach(pid) : undefined);
+    if (command === 'analyze') analysisPause.detach();
     log.info(`Moteur : ${command} terminé en ${Math.round((Date.now() - t0) / 1000)} s`);
     return r;
   } catch (e) {
+    if (command === 'analyze') analysisPause.detach();
     log.error(`Moteur : ${command} a échoué :`, e);
     throw e;
   }
@@ -145,15 +178,18 @@ const pendingDir = () => path.join(app.getPath('userData'), 'pending');
  * Analyse complète d'une vidéo → dossier du stream (session.json) → l'éditeur peut l'ouvrir.
  * `rec` : instants de début/fin de l'enregistrement OBS (pour caler Twitch et les marqueurs), absent pour une vidéo choisie à la main.
  */
-async function runAnalysis(video, rec = {}) {
-  if (analysisRunning) throw new Error('Une analyse est déjà en cours.');
+function runAnalysis(video, rec = {}) {
+  return analysisQueue.add(rec.title || path.parse(video).name, () => runAnalysisNow(video, rec));
+}
+
+async function runAnalysisNow(video, rec = {}) {
   const s = settings.get();
   const tw = rec.start ? pipeline.pickTwitchData(pipeline.readPendingTwitch(pendingDir()), rec.start, rec.stop || Date.now()) : null;
   const extras = pipeline.twitchExtras(tw, rec.start);
   const extraMoments = [...extras.moments, ...pipeline.markerMoments(rec.markers || [], rec.start)];
   const title = rec.title || pipeline.streamTitle(extras.title, rec.start ? new Date(rec.start) : new Date());
   analysisRunning = { video, title, startedAt: Date.now(), fraction: 0 };
-  send('analysis:state', { running: true, ...analysisRunning });
+  pushAnalysisState();
   const t0 = Date.now();
   if (rec.start) {
     const n = rec.partialScans ? rec.partialScans.length : 0;
@@ -192,7 +228,7 @@ async function runAnalysis(video, rec = {}) {
     throw e;
   } finally {
     analysisRunning = null;
-    send('analysis:state', { running: false });
+    pushAnalysisState();
   }
 }
 
@@ -223,8 +259,12 @@ function runAutoExport(session) {
  * pistes audio calées, passages OBS. L'image (le plus long) est en cache : quelques minutes au lieu d'une heure.
  * Les montages déjà retouchés sont mis de côté (.sklip/avant-reanalyse), jamais supprimés.
  */
-async function reanalyze(folder) {
-  if (analysisRunning) throw new Error('Une analyse est déjà en cours.');
+function reanalyze(folder) {
+  const old = loadSession(folder);
+  return analysisQueue.add((old && old.title) || path.basename(folder), () => reanalyzeNow(folder));
+}
+
+async function reanalyzeNow(folder) {
   const old = loadSession(folder);
   if (!old || !old.video || !fs.existsSync(old.video)) throw new Error("La vidéo de ce live est introuvable (déplacée ou supprimée ?).");
   const s = settings.get();
@@ -232,7 +272,7 @@ async function reanalyze(folder) {
   const extraMoments = (old.moments || []).filter((m) => LIVE_TYPES.includes(m.type))
     .map((m) => { const { boost, ...meta } = m.meta || {}; return { type: m.type, t: m.t, meta }; });
   analysisRunning = { video: old.video, title: old.title, startedAt: Date.now(), fraction: 0 };
-  send('analysis:state', { running: true, ...analysisRunning });
+  pushAnalysisState();
   try {
     const keep = path.join(folder, '.sklip', 'avant-reanalyse');
     for (const f of fs.readdirSync(folder).filter((n) => /^montage-[\w-]+\.json$/.test(n))) {
@@ -255,11 +295,26 @@ async function reanalyze(folder) {
     return { folder };
   } finally {
     analysisRunning = null;
-    send('analysis:state', { running: false });
+    pushAnalysisState();
   }
 }
 
-const capturesDir = () => path.join(app.getPath('userData'), 'captures');
+/**
+ * État de l'analyse pour l'interface : avancement, en pause (enregistrement en cours), analyses qui attendent.
+ * Le temps passé en pause est retiré du chrono, pour que le temps restant affiché reste juste.
+ */
+function analysisState() {
+  const queue = analysisQueue.titles();
+  if (!analysisRunning) return { running: false, queue };
+  const p = analysisPause.state();
+  const paused = p.paused ? Date.now() - p.pausedAt : 0;
+  return { running: true, ...analysisRunning, startedAt: analysisRunning.startedAt + p.pausedTotal + paused,
+    paused: p.paused, pauseWanted: analysisPause.wanted, queue };
+}
+const pushAnalysisState = () => send('analysis:state', analysisState());
+
+// Pistes audio du live : sur le disque choisi dans Réglages (sinon dans le dossier de l'appli, comme avant).
+const capturesDir = () => (settings.get().libraryRoot ? path.join(libraryRoot(), 'Captures') : path.join(app.getPath('userData'), 'captures'));
 
 /** Démarre la capture des pistes (jeu, micro, Discord, musique) par Sklip, en même temps que l'enregistrement OBS. */
 function startAudioCapture() {
@@ -291,12 +346,14 @@ function stopAudioCapture() {
 
 /** Supprime les captures de Sklip plus vieilles que la durée choisie (jamais l'enregistrement OBS). */
 function cleanupCaptures() {
-  const dir = capturesDir();
-  if (!fs.existsSync(dir)) return;
   const max = (settings.get().retentionDays || 7) * 86400e3;
-  for (const f of fs.readdirSync(dir)) {
-    const p = path.join(dir, f);
-    try { if (Date.now() - fs.statSync(p).mtimeMs > max) fs.rmSync(p, { recursive: true, force: true }); } catch { /* fichier occupé */ }
+  const dirs = [path.join(app.getPath('userData'), 'captures'), ...libraryRoots().map((r) => path.join(r, 'Captures'))];
+  for (const dir of new Set(dirs)) {
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir)) {
+      const p = path.join(dir, f);
+      try { if (Date.now() - fs.statSync(p).mtimeMs > max) fs.rmSync(p, { recursive: true, force: true }); } catch { /* fichier occupé */ }
+    }
   }
 }
 
@@ -414,6 +471,7 @@ function startFriends() {
       send('friends:event', { type, ...data });
       if (!Notification.isSupported()) return;
       if (type === 'reaction-request') new Notification({ title: 'Sklip : demande de réaction', body: `${data.from} voudrait ta réaction (${data.reason}). Ouvre Sklip → Réglages → Amis.` }).show();
+      if (type === 'friend-invite') new Notification({ title: 'Sklip : un pote t’a ajouté', body: `${data.from} t'a ajouté dans ses amis Sklip. Ouvre Sklip → Réglages → Amis pour l'ajouter aussi ou refuser.` }).show();
       if (type === 'reaction-received' && data.status === 'ok') new Notification({ title: 'Sklip : réaction reçue', body: `La réaction de ${data.friend} est dans ton montage.` }).show();
     },
   });
@@ -437,6 +495,7 @@ function startObs() {
   obs.on('connected', () => send('obs:status', { connected: true }));
   obs.on('disconnected', () => {
     send('obs:status', { connected: false });
+    setAnalysisPaused(false);          // OBS fermé : l'analyse reprend (regelée si OBS revient en enregistrant)
     if (obsTimes.recordStartedAt && !obsTimes.recordStoppedAt) jadd('record', 'Connexion à OBS perdue', { level: 'warn' });
     setTimeout(() => obs && !obs.identified && obs.connect(), 5000); // OBS fermé : on réessaie
   });
@@ -449,6 +508,7 @@ function startObs() {
   obs.on('streamStarted', () => send('obs:event', { type: 'streamStarted' }));
   obs.on('streamStopped', () => send('obs:event', { type: 'streamStopped' }));
   obs.on('recordStarted', (e) => {
+    setAnalysisPaused(true);           // le PC est pour le jeu et OBS : l'analyse attend la fin de l'enregistrement
     // OBS reconnecté pendant un enregistrement déjà suivi : rien ne change (capture, marqueurs, journal continuent).
     if (e.late && obsTimes.recordStartedAt && !obsTimes.recordStoppedAt && Math.abs(e.at - obsTimes.recordStartedAt) < 15000) return;
     obsTimes = { recordStartedAt: e.at, recordStoppedAt: null };
@@ -464,14 +524,22 @@ function startObs() {
     overlayWarned = new Set();
     startSharedChatWatch();
     startAudioCapture();
-    if (settings.get().analysisMode === 'live' && obs) {
-      liveAnalyzer = new LiveAnalyzer({ engine, obs, log, dir: path.join(capturesDir(), `live-${e.at}`),
+    const mode = settings.get().analysisMode;
+    if ((mode === 'live' || mode === 'end_of_stream') && obs) {
+      // « Pendant le stream » : toutes les 5 min. « À la fin » : seulement pendant les passages calmes (scène de
+      // discussion, pause…), jamais en partie ; il reste moins à lire à la fin du live (Sky, 29/11).
+      const isCalm = mode === 'end_of_stream' ? () => {
+        const last = sceneLog[sceneLog.length - 1];
+        return !!last && (last.type === 'discussion' || last.type === 'pause');
+      } : null;
+      liveAnalyzer = new LiveAnalyzer({ engine, obs, log, dir: path.join(capturesDir(), `live-${e.at}`), isCalm,
         onEvent: (label, level) => jadd('scan', label, { level }) });
       liveAnalyzer.start(e.at);
     }
   });
   obs.on('recordStopped', (e) => {
     obsTimes.recordStoppedAt = e.at;
+    setAnalysisPaused(false);
     stopSharedChatWatch();
     if (journal) journal.stop(e.at, e.path ? path.basename(e.path) : '');
     const segments = buildSegments({ scenes: sceneLog, games: gameLog, start: obsTimes.recordStartedAt, stop: e.at });
@@ -502,7 +570,10 @@ function createWindow() {
 }
 
 function listStreams() {
-  const dir = path.join(libraryRoot(), 'Streams');
+  return streamsDirs().flatMap((dir) => listStreamsIn(dir)).sort((a, b) => b.name.localeCompare(a.name));
+}
+
+function listStreamsIn(dir) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).sort().reverse().map((name) => {
     const folder = path.join(dir, name);
@@ -552,9 +623,8 @@ app.whenReady().then(() => {
   ipcMain.handle('log:openFolder', () => shell.openPath(log.dir));
   ipcMain.handle('streams:list', () => listStreams());
   // Onglet « Clips » : vidéos exportées, à glisser vers TikTok Studio / YouTube Studio.
-  const clipInLibrary = (f) => typeof f === 'string' && path.resolve(f).toLowerCase().startsWith(path.join(libraryRoot(), 'Streams').toLowerCase() + path.sep)
-    && /\.mp4$/i.test(f) && fs.existsSync(f);
-  ipcMain.handle('clips:list', () => clipsLib.listClips(libraryRoot()));
+  const clipInLibrary = (f) => storage.inside(f, streamsDirs()) && /\.mp4$/i.test(f) && fs.existsSync(f);
+  ipcMain.handle('clips:list', () => libraryRoots().flatMap((r) => clipsLib.listClips(r)).sort((a, b) => b.mtime - a.mtime));
   ipcMain.handle('clips:posted', (_e, file, posted) => clipInLibrary(file) && clipsLib.setPosted(file, !!posted));
   ipcMain.handle('clips:show', (_e, file) => { if (clipInLibrary(file)) shell.showItemInFolder(file); });
   ipcMain.handle('clips:open', (_e, file) => (clipInLibrary(file) ? shell.openPath(file) : null));
@@ -612,15 +682,50 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('journal:list', () => journal.list());
   ipcMain.handle('journal:get', (_e, id) => journal.get(id));
-  const streamsDir = () => path.join(libraryRoot(), 'Streams');
-  const inLibrary = (folder) => folder && path.resolve(folder).startsWith(path.resolve(streamsDir()) + path.sep);
+  const inLibrary = (folder) => storage.inside(folder, streamsDirs());
   // État d'OBS au moment où la fenêtre s'ouvre (OBS a souvent été connecté avant qu'elle soit prête).
   ipcMain.handle('obs:current', () => (obs ? { connected: !!obs.identified, ...obs.state } : { connected: false }));
   ipcMain.handle('obs:scenes', async () => {
     if (!obs || !obs.identified) return null;
     try { return await readScenes(obs, settings.get().sceneTypes || {}); } catch (e) { log.warn('Scènes OBS :', e); return null; }
   });
-  ipcMain.handle('lives:list', () => lives.listLives(streamsDir()));
+  ipcMain.handle('lives:list', () => streamsDirs().flatMap((d) => lives.listLives(d))
+    .sort((a, b) => (b.date || 0) - (a.date || 0) || b.name.localeCompare(a.name)));
+  // Disque où Sklip range ses fichiers (pistes audio du live, lives analysés, montages).
+  const storageInfo = () => ({ root: libraryRoot(), isDefault: !settings.get().libraryRoot, drives: storage.listDrives(),
+    old: libraryRoots().slice(1).filter((r) => fs.existsSync(path.join(r, 'Streams'))), recording: !!audioCapture });
+  ipcMain.handle('storage:info', () => storageInfo());
+  // Accueil → « Ça enregistre bien ? » : état de l'enregistrement OBS et des pistes que Sklip capture (status.json du moteur).
+  ipcMain.handle('recording:status', () => {
+    const rec = !!(obsTimes.recordStartedAt && !obsTimes.recordStoppedAt);
+    let capture = null;
+    if (audioCapture) {
+      try { capture = JSON.parse(fs.readFileSync(path.join(audioCapture.folder, 'status.json'), 'utf8')); } catch { /* pas encore écrit */ }
+    }
+    const last = sceneLog[sceneLog.length - 1];
+    let free = null;
+    try { const st = fs.statfsSync(path.parse(path.resolve(libraryRoot())).root); free = Number(st.bavail) * Number(st.bsize); } catch { /* disque absent */ }
+    return { obsConnected: !!(obs && obs.identified), recording: rec, since: rec ? obsTimes.recordStartedAt : null,
+      markers: rec ? markers.length : 0, scene: rec && last ? { name: last.scene, type: last.type } : null,
+      captureEnabled: settings.get().audio.captureEnabled, capturing: !!audioCapture, capture,
+      captureAge: capture ? Date.now() - capture.at * 1000 : null, free, analysisMode: settings.get().analysisMode };
+  });
+  ipcMain.handle('storage:choose', async (_e, choice) => {
+    if (audioCapture) throw new Error('Pendant un live, Sklip ne change pas de disque : réessaie après.');
+    let target = choice;
+    if (choice === 'browse') {
+      const r = await dialog.showOpenDialog(win, { title: 'Dossier où Sklip range ses fichiers', properties: ['openDirectory', 'createDirectory'] });
+      if (r.canceled || !r.filePaths[0]) return storageInfo();
+      target = r.filePaths[0];
+    }
+    const root = storage.rootFor(target);
+    if (!storage.checkWritable(root)) throw new Error(`Impossible d'écrire dans ${root} (disque protégé ou plein ?).`);
+    const before = libraryRoot();
+    settings.update(storage.switchRoot(settings.get(), root, before));
+    try { storage.carryPersonal(before, root, [musicLib.userDir, facesLib.dir]); } catch (e) { log.warn('Copie de Mes musiques / Mes têtes :', e); }
+    log.info('Dossier de Sklip :', root);
+    return storageInfo();
+  });
   ipcMain.handle('lives:get', (_e, folder) => (inLibrary(folder)
     ? lives.liveDetail(folder, { journals: journal.list(), getJournal: (id) => journal.get(id) }) : null));
   // Miniature (data URL) : créée la première fois à partir de l'enregistrement (seulement lu).
@@ -641,7 +746,7 @@ app.whenReady().then(() => {
     if (!inLibrary(folder)) throw new Error('Dossier hors de la bibliothèque Sklip');
     return reanalyze(folder);
   });
-  ipcMain.handle('analysis:status', () => (analysisRunning ? { running: true, ...analysisRunning } : { running: false }));
+  ipcMain.handle('analysis:status', () => analysisState());
   ipcMain.handle('project:save', (_e, folder, theme, project) => {
     if (!folder || !fs.existsSync(path.join(folder, 'session.json')) || !/^[\w-]+$/.test(theme)) return false;
     fs.writeFileSync(path.join(folder, `montage-${theme}.json`), JSON.stringify(project));
@@ -726,6 +831,11 @@ app.whenReady().then(() => {
   ipcMain.handle('friends:refuse', (_e, id) => friendService.refuse(id));
   ipcMain.handle('friends:request', (_e, folder, clip, to) => friendService.requestManual(loadSession(folder), clip, to));
   ipcMain.handle('friends:check', () => friendService.tick());
+  ipcMain.handle('friends:invites', () => friendService.invites());
+  ipcMain.handle('friends:inviteAnswer', (_e, who, accepted) => {
+    friendService.answerInvite(who, !!accepted);
+    send('friends:event', { type: 'invite-answered', from: who });   // pastille du menu à jour tout de suite
+  });
 
   twitch = new TwitchAuth({ store: tokenStore() });
   let loginAbort = null;
@@ -798,6 +908,16 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   if (markerService) markerService.stop(globalShortcut);
+  if (engineWorker) engineWorker.close();
+  // Sklip fermé avec une analyse en pause : on la dégèle (sinon le moteur resterait gelé en arrière-plan).
+  const frozen = analysisPause.state().paused && analysisPause.pid;
+  if (frozen) {
+    try {
+      const { cmd, args, cwd } = engineCommand(engineLocation());
+      require('node:child_process').spawnSync(cmd, [...args, 'pause'], { cwd, input: JSON.stringify({ pid: frozen, paused: false }),
+        windowsHide: true, timeout: 10000 });
+    } catch { /* tant pis */ }
+  }
   stopAudioCapture();   // Sklip fermé pendant un live : la capture s'arrête proprement
 });
 

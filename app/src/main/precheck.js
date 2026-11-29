@@ -85,7 +85,7 @@ async function runPrecheck(d) {
       : "Pense à cliquer « Démarrer l'enregistrement » dans OBS (ou coche « Enregistrer tout seul » dans les Réglages).");
   }
   add('analysis', 'Analyse', s.analysisMode === 'manual' ? 'warn' : 'ok', s.analysisMode === 'manual'
-    ? "Mode manuel : rien ne sera analysé tout seul à la fin." : s.analysisMode === 'live' ? 'Pendant le live, puis à la fin.' : 'Automatique à la fin du live.');
+    ? "Mode manuel : rien ne sera analysé tout seul à la fin." : s.analysisMode === 'live' ? 'Pendant le live, puis à la fin.' : 'Automatique à la fin du live (Sklip avance déjà pendant tes pauses et ta discussion).');
   return out;
 }
 

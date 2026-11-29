@@ -20,9 +20,22 @@ from .render import MontageSpec, RenderClip, Rect, TrackFile, render_montage, de
 from .stream_folder import create_stream_folder, write_stats_html
 
 
+import contextvars
+import threading
+
+# Mode « serve » : plusieurs demandes à la fois, chaque message porte le numéro de sa demande.
+_request = contextvars.ContextVar("sklip_request", default=None)
+_out = threading.Lock()
+
+
 def emit(kind: str, **data):
-    sys.stdout.write(json.dumps({"type": kind, **data}, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    rid = _request.get()
+    msg = {"type": kind, **data}
+    if rid is not None:
+        msg["id"] = rid
+    with _out:
+        sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
 
 
 def cmd_select(p):
@@ -223,6 +236,12 @@ def cmd_capture(p):
                    progress=lambda f, msg: emit("progress", fraction=f, message=msg))
 
 
+def cmd_pause(p):
+    """Analyse mise en pause (le streamer relance un enregistrement) ou reprise : gèle / dégèle le processus `pid`."""
+    from .suspend import set_paused
+    return {"processes": set_paused(int(p["pid"]), bool(p.get("paused", True)))}
+
+
 def cmd_benchmark(p):
     from .benchmark import run_benchmark
     return run_benchmark(p.get("seconds", 15.0),
@@ -277,6 +296,7 @@ COMMANDS = {
     "friend-extract": cmd_friend_extract,
     "friend-sync": cmd_friend_sync,
     "benchmark": cmd_benchmark,
+    "pause": cmd_pause,
     "analyze": cmd_analyze,
     "capture": cmd_capture,
     "scan-chunk": cmd_scan_chunk,
@@ -286,8 +306,43 @@ COMMANDS = {
 }
 
 
+def _serve_one(rid, command, params):
+    _request.set(rid)
+    try:
+        if command not in COMMANDS:
+            raise ValueError(f"Commande inconnue : {command}")
+        emit("result", data=COMMANDS[command](params or {}))
+    except Exception as e:  # remonté proprement à l'interface
+        emit("error", message=str(e), detail=traceback.format_exc())
+
+
+def serve(stream=None) -> int:
+    """Moteur qui reste ouvert (optimisation du 29/11) : une demande JSON par ligne {id, command, params}.
+    Évite ~1 s de démarrage par commande et garde en mémoire ce qui est long à charger (Whisper pour les
+    sous-titres, OpenCV…). Chaque demande tourne dans son fil : une miniature n'attend pas des sous-titres.
+    S'arrête quand l'appli ferme l'entrée standard."""
+    threads = []
+    for line in (stream or sys.stdin):
+        line = line.strip().lstrip("\ufeff")
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        t = threading.Thread(target=_serve_one, args=(req.get("id"), req.get("command"), req.get("params")),
+                             daemon=True)
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join()
+    return 0
+
+
 def main(argv=None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
+    if argv and argv[0] == "serve":
+        return serve()
     if not argv or argv[0] not in COMMANDS:
         emit("error", message=f"Commande inconnue. Disponibles : {', '.join(COMMANDS)}")
         return 2

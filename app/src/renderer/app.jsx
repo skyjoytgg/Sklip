@@ -11,6 +11,7 @@ import { Onboarding, PcTest } from './onboarding.jsx';
 import { FriendsBlock } from './friends-block.jsx';
 import { LiveJournalCard } from './live-journal.jsx';
 import { PrecheckCard } from './precheck.jsx';
+import { RecordingCard } from './recording-card.jsx';
 import { LivesPage } from './lives.jsx';
 import { SceneTypes } from './scene-types.jsx';
 import { percent, remaining } from './analysis-progress.js';
@@ -25,19 +26,30 @@ function Sidebar({ page, setPage, obs, analysis = {} }) {
   useTick(analysis.running);
   const [mk, setMk] = useState(null);
   useEffect(() => api.onMarker((m) => { setMk(m); setTimeout(() => setMk((x) => (x === m ? { ...m, old: true } : x)), 3000); }), []);
+  // Pastille sur « Réglages » : un pote t'a ajouté, ou attend ta réaction.
+  const [friendNews, setFriendNews] = useState(0);
+  useEffect(() => {
+    const load = () => Promise.all([api.friendsInvites ? api.friendsInvites() : [], api.friendsPending()])
+      .then(([a, b]) => setFriendNews((a || []).length + (b || []).length)).catch(() => {});
+    load();
+    const off = api.onFriendsEvent(load);
+    const t = setInterval(load, 60000);
+    return () => { if (off) off(); clearInterval(t); };
+  }, [page]);
   const items = [['accueil', 'Accueil'], ['lives', 'Lives'], ['montage', 'Montage'], ['clips', 'Clips'], ['historique', 'Historique'], ['reglages', 'Réglages']];
   return (
     <aside className="side">
       <div className="logo">Sk<span>lip</span></div>
       {items.map(([id, label]) => (
-        <button key={id} className={'nav' + (page === id ? ' on' : '')} onClick={() => setPage(id)}>{label}</button>
+        <button key={id} className={'nav' + (page === id ? ' on' : '')} onClick={() => setPage(id)}>{label}
+          {id === 'reglages' && friendNews > 0 && <span className="nav-badge" title="Tes potes t'attendent (Réglages → Amis)">{friendNews}</span>}</button>
       ))}
       <div className="grow" />
       <div className="pill"><span className={'dot' + (obs.connected ? ' ok' : '')} />OBS {obs.connected ? 'connecté' : 'non connecté'}</div>
       <div className="pill"><span className={'dot' + (obs.streaming ? ' live' : '')} />{obs.streaming ? 'En live' : 'Hors live'}</div>
       {analysis.running && (
         <button className="pill analysis-pill" title="Voir l'analyse sur l'accueil" onClick={() => setPage('accueil')}>
-          <span className="dot busy" />Analyse {percent(analysis)}
+          <span className={'dot' + (analysis.paused ? '' : ' busy')} />Analyse {percent(analysis)}
           <span className="mini-bar"><span style={{ width: percent(analysis).replace(' ', '') }} /></span>
           <span className="note">{remaining(analysis)}</span>
         </button>)}
@@ -80,6 +92,7 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
         <div className="card"><h3>Durée des montages</h3><div className="big sm">{durationsSummary(settings) || '—'}</div>
           <div className="note">{(settings.formats || []).join(' · ').replace('9x16', '9:16').replace('16x9', '16:9')}</div></div>
       </div>
+      <RecordingCard setPage={setPage} />
       <h3 style={{ margin: '0 0 4px' }}>Thèmes à monter</h3>
       <div className="themes">
         {THEMES.map((t) => (
@@ -94,13 +107,17 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
       <p className="note">Après un live, Sklip analyse tout seul ton enregistrement OBS (sauf en mode manuel). Une VOD Twitch téléchargée s'ouvre avec « Analyser une vidéo ».</p>
       {running && (
         <div className="card" style={{ marginTop: 20 }}>
-          <div><b>Analyse en cours</b>{analysis.title ? ` — ${analysis.title}` : ''}</div>
+          <div><b>{analysis.paused ? 'Analyse en pause' : 'Analyse en cours'}</b>{analysis.title ? ` — ${analysis.title}` : ''}</div>
           <div className="row nowrap" style={{ justifyContent: 'space-between' }}>
             <div className="note">{(job && job.message) || analysis.message || 'Lecture de la vidéo…'}</div>
             <div className="note"><b>{percent(job || analysis)}</b>{remaining({ running: true, ...(job || analysis) }) ? ` · ${remaining({ running: true, ...(job || analysis) })}` : ''}</div>
           </div>
-          <div className="bar"><div style={{ width: `${Math.round(((job && job.fraction) || analysis.fraction || 0) * 100)}%` }} /></div>
-          <div className="note">Tu peux continuer à utiliser ton PC : Sklip tourne en priorité basse.</div>
+          <div className={'bar' + (analysis.paused ? ' paused' : '')}><div style={{ width: `${Math.round(((job && job.fraction) || analysis.fraction || 0) * 100)}%` }} /></div>
+          {analysis.paused
+            ? <div className="note">⏸ En pause pendant ton enregistrement, pour garder le PC pour ton jeu et OBS. Elle reprend toute seule quand tu arrêtes l'enregistrement.</div>
+            : <div className="note">Tu peux continuer à utiliser ton PC : Sklip tourne en priorité basse.</div>}
+          {analysis.queue && analysis.queue.length > 0 && (
+            <div className="note">Ensuite : {analysis.queue.join(', ')} (analysé{analysis.queue.length > 1 ? 's' : ''} juste après, tout seul).</div>)}
         </div>
       )}
       {error && <div className="bad" style={{ marginTop: 12 }}>L'analyse a échoué : {error}</div>}
@@ -175,6 +192,44 @@ function habitLines(prof) {
   return out;
 }
 
+const size = (n) => (n >= 1e12 ? `${(n / 1e12).toFixed(1).replace('.', ',')} To` : `${Math.round(n / 1e9)} Go`);
+const ipcMessage = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+/** Réglages → disque où Sklip range ses fichiers (pistes audio du live, lives analysés, montages). */
+function StorageBlock() {
+  const [info, setInfo] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.storageInfo().then(setInfo).catch(() => {}); }, []);
+  if (!info) return <div className="note">…</div>;
+  const cur = (info.root || '').slice(0, 1).toUpperCase();
+  const drive = info.drives.find((d) => d.letter === cur);
+  const choose = async (c) => {
+    setErr(''); setBusy(true);
+    try { setInfo(await api.storageChoose(c)); } catch (e) { setErr(ipcMessage(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <div className="drives">
+        {info.drives.map((d) => (
+          <button key={d.letter} className={'drive' + (cur === d.letter ? ' on' : '')} disabled={busy || info.recording}
+            onClick={() => cur !== d.letter && choose(d.root)} title={`${size(d.free)} libres sur ${size(d.total)}`}>
+            <b>{d.letter}:</b><span>{size(d.free)} libres</span>
+            <i><em style={{ width: `${Math.round(100 * (1 - d.free / d.total))}%` }} /></i>
+          </button>))}
+        <button className="btn ghost sm" disabled={busy || info.recording} onClick={() => choose('browse')}>Autre dossier…</button>
+      </div>
+      <div className="note">Dossier : <code>{info.root}</code>{info.isDefault ? ' (par défaut)' : ''}. Sklip y range les pistes audio
+        enregistrées pendant le live, tes lives analysés et tes montages. Ton enregistrement OBS reste là où OBS le met : Sklip ne
+        change jamais les réglages d'OBS.</div>
+      {drive && drive.free < 30e9 && <div className="note bad">Plus que {size(drive.free)} sur ce disque : un live de 3 h prend
+        environ 5 Go de pistes audio. Choisis un disque avec plus de place.</div>}
+      {info.old.length > 0 && <div className="note">Tes lives d'avant restent dans Sklip, là où ils étaient : {info.old.join(', ')}.</div>}
+      {info.recording && <div className="note">Pendant un live, le disque ne change pas : tu pourras le changer après.</div>}
+      {err && <div className="bad">{err}</div>}
+    </div>);
+}
+
 function Reglages({ settings, setSettings }) {
   const set = async (patch) => setSettings(await api.updateSettings(patch));
   const [report, setReport] = useState(null);
@@ -239,6 +294,8 @@ function Reglages({ settings, setSettings }) {
           <div className="note"><b>Stream Deck</b> : ajoute une touche « Raccourci clavier » qui envoie {settings.markerHotkey || 'F9'},
             ou une touche « Site web » (cocher « GET en arrière-plan ») vers <code>http://127.0.0.1:47811/marker</code>.</div>
         </div></div>
+      <div className="field"><label>Disque de Sklip</label>
+        <StorageBlock /></div>
       <div className="field"><label>Garder les fichiers de travail</label>
         <div className="row"><input type="number" min="1" max="90" defaultValue={settings.retentionDays}
           onBlur={(e) => set({ retentionDays: Number(e.target.value) })} style={{ width: 80 }} /> jours

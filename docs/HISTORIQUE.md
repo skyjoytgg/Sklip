@@ -863,3 +863,61 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
 5. **Un seul code pour comparer les pseudos** : `engine/sklip_engine/text.py` (`plain`, `name_key`, `is_self`,
    `same_player`), utilisé par ceremony, endgame, killfeed, roster et voicechat.
 6. **Temps réel d'une analyse complète sans cache** (VOD de Goomsii, 720p, 112 rounds, pendant que d'autres tests tournaient) : plus de 14 min ; l'image prend ~11 min (26 morceaux de ~27 s), la voix ~2,5 min, les rires ~2,5 min.
+
+### 29/11/2026 — disque de Sklip et « un pote m'a ajouté »
+1. **Choisir le disque** (Réglages → « Disque de Sklip ») : boutons C:, D:… avec la place libre, ou « Autre dossier… ».
+   Disque choisi → dossier « D:\Sklip » : pistes audio capturées pendant le live (`Captures`), lives analysés, montages.
+   Les lives d'avant restent visibles là où ils étaient (`oldLibraryRoots`), « Mes musiques » / « Mes têtes » sont copiés
+   (rien d'écrasé ni d'effacé). Pas de changement pendant un live. L'enregistrement OBS reste là où OBS le met.
+   Code : `app/src/main/storage.js`, tests `app/test/storage.test.js`.
+2. **Un pote m'a ajouté** : quand on ajoute un pote, Sklip le prévient une fois (message `inv-<moi>-<lui>` sur le
+   serveur des amis, envoyé comme une « réponse » : aucun changement du serveur, les anciennes versions l'ignorent).
+   Chez lui : notification Windows, pastille sur « Réglages », et « Ils t'ont ajouté » avec « Ajouter aussi » / « Refuser »
+   (refusé = plus proposé). À côté de chaque pote : « ✓ t'a ajouté aussi » ou « en attente : il doit t'ajouter ».
+3. **Accueil → carte « Enregistrement »** (Sky : « voir si ça enregistre bien ») : point rouge qui clignote, « Ça enregistre
+   bien depuis 1 h 12 », un vu-mètre par piste (jeu, micro, Discord, musique) avec « son reçu » / « silencieux depuis… » /
+   « pas ouvert », marqueurs, scène OBS, place libre. Le moteur écrit `status.json` toutes les 2 s dans le dossier de
+   capture (`audio_capture.write_status`) ; l'appli le lit chaque seconde (`recording:status`, `renderer/recording-view.js`).
+   Essai réel de 5 s sur le PC de Sky : Valorant, micro, Discord, Spotify captés avec leur niveau. Marche aussi en
+   enregistrement seul, sans live.
+4. **Barre d'analyse au rythme du temps réel** (Sky : « on arrive vite à 96 % mais les 4 derniers prennent beaucoup
+   plus de temps »). Mesure sur son PC, VOD de 3 h 20 sans cache : 35 min, dont image 11 min 50 (l'ancienne barre lui
+   donnait 2 → 85 %), webcam 1 min 25, voix + rires 8 min, chat du jeu 1 min 30, **vocal du jeu 12 min** (bloqué à 98 %).
+   Maintenant chaque étape a la part de la barre qu'elle prend en temps (`engine/sklip_engine/progress.py`, durées dans
+   `analyze._plan`) ; une étape qui ne dit pas où elle en est avance toute seule en douceur ; une fois les clips choisis,
+   la fin est recalée sur leur durée (la barre ne recule jamais). Vérifié sur 40 min de VOD : barre à 10 points près du
+   temps réel (avant : 96 % aux deux tiers du temps). Le temps restant est donc affiché jusqu'à 99 %.
+   Pas de case « priorité haute » : après le live le PC ne fait rien d'autre, ça ne changerait presque rien, et pendant
+   une partie ça ferait ramer Valorant et OBS.
+   À faire ensuite : accélérer « Vocal du jeu » (ne transcrire que quand l'icône d'un coéquipier s'allume).
+5. **Relancer un live pendant une analyse** (Sky : « les deux ») — `app/src/main/analysis-control.js` :
+   - **File d'attente** : une analyse à la fois ; celle qui arrive pendant une autre (fin d'un 2e enregistrement,
+     réanalyse) attend son tour et démarre toute seule ensuite (avant : refusée, « Une analyse est déjà en cours »).
+   - **Pause pendant l'enregistrement** : dès qu'OBS enregistre, l'analyse en cours est gelée (moteur + FFmpeg, commande
+     moteur `pause` → `engine/sklip_engine/suspend.py`, NtSuspendProcess de Windows) et reprend toute seule à l'arrêt
+     (ou si OBS se ferme). Rien n'est perdu. Sklip fermé pendant une pause : le moteur est dégelé avant de quitter.
+     Le temps en pause est retiré du chrono (temps restant juste). Accueil : « Analyse en pause », barre grisée,
+     « Ensuite : … » pour celles qui attendent.
+   Vérifié : tests (file, pause, processus + enfant vraiment gelés puis repartis) et essai réel sur une commande du
+   moteur (4 processus gelés, FFmpeg figé pendant 10 s puis reparti). Pas encore essayé pendant un vrai enregistrement OBS.
+6. **Optimisations de l'analyse** (Sky : « tout ») — même VOD de 3 h 20, sans cache : **35 min → 21 min**, mêmes
+   résultats (63 moments, 84 clips, webcam au même endroit, 19 répliques au lieu de 18).
+   - Webcam, calage des pistes, voix / rires / cris : lancés dès le début, pendant que la carte graphique lit l'image
+     (`analyze._find_cam`, `analyze._listen`) → plus aucune attente après l'image (avant : ~10 min).
+   - Vocal du jeu : 12 min → 3 min 15. Recherche des icônes seulement dans la bande où elles apparaissent + plusieurs
+     images à la fois (même résultat, ~3,5× plus vite) ; « noref » au décodage ; chaque passage lu une seule fois
+     même s'il est dans plusieurs thèmes ; Whisper seulement autour des prises de parole (avant : le clip entier).
+     Discord : chaque passage transcrit une fois (`voicechat.merge_spans`).
+   - Moteur « léger » qui reste ouvert pour les petites commandes (miniatures, cadrage, sous-titres, chat du jeu,
+     musiques) : plus de ~1 s de démarrage à chaque fois, Whisper reste chargé ; se ferme tout seul après 5 min sans
+     demande (mémoire libérée pendant le jeu). `python -m sklip_engine serve`, `engine-bridge.createWorker`.
+   - Reste le plus long après l'image : relecture fine des kills + bannières + agents (~5 min 20 sur 3 h 20).
+7. **Encore plus vite + avancer pendant le live** (Sky : « 1 et 4 oui ») :
+   - Après l'image : relecture fine des kills par la carte graphique (128 s → 65 s, mêmes kills) ; images de la liste
+     des agents lues 4 à la fois (90 s → 59 s, même équipe). Même VOD de 3 h 20 : **35 → 21 → 16 min**, mêmes
+     résultats (63 moments, 84 clips, 70 kills, 19 répliques, pseudo trouvé). Barre recalée (écart ≤ 2 points).
+   - Mode « à la fin du stream » (celui de Sky) : Sklip lit déjà l'enregistrement **pendant les passages calmes**
+     (scène OBS de discussion ou de pause), toutes les 30 s, par morceaux de 10 min max, jamais pendant une scène de
+     jeu (`live-analysis.js`, `isCalm`). À la fin du live il ne reste que le reste ; la barre en tient compte.
+     Le mode « Pendant le stream » ne change pas (toutes les 5 min). Pas encore essayé pendant un vrai live (un
+     enregistrement MP4 n'est pas lisible pendant l'écriture : Sklip le voit et lit tout à la fin, comme avant).

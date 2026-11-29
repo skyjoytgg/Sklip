@@ -5,7 +5,8 @@ const fs = require('node:fs');
 
 const PART = 1_000_000;   // taille des morceaux envoyés (voir MAX_PART du serveur)
 
-const RETRY_DELAYS = [1000, 4000];   // internet qui coupe, serveur surchargé : on réessaie 2 fois
+const RETRY_DELAYS = [1000, 4000];
+const inviteId = (from, to) => `inv-${from}-${to}`;   // internet qui coupe, serveur surchargé : on réessaie 2 fois
 
 class RelayBox {
   constructor({ url, getToken, fetchImpl = globalThis.fetch, retryDelays = RETRY_DELAYS }) {
@@ -49,7 +50,7 @@ class RelayBox {
 
   /** Tous les messages qui me sont adressés (demandes et réponses). */
   async inbox() {
-    return (await this._call('GET', '/v1/messages')).map((m) => ({ ...m.body, kind: m.kind, from: m.from, to: m.to }));
+    return (await this._call('GET', '/v1/messages')).map((m) => ({ ...m.body, kind: m.kind, from: m.from, to: m.to, sentAt: m.created }));
   }
 
   async sendRequest(req) {
@@ -77,6 +78,17 @@ class RelayBox {
     fs.writeFileSync(dest, Buffer.concat(chunks.map((c) => Buffer.from(c))));
   }
 
+  /** « Je t'ai ajouté dans mes amis Sklip ». Passe comme une réponse (le serveur ne connaît que demandes et réponses) :
+   * les Sklip d'avant l'ignorent, rien à changer sur le serveur. */
+  async sendInvite(from, to) {
+    const id = inviteId(from, to);
+    await this._call('POST', '/v1/messages', { id, kind: 'reply', to, body: { id, type: 'invite' } });
+  }
+
+  async dropInvite(from, to) {
+    await this._call('DELETE', `/v1/messages/${encodeURIComponent(inviteId(from, to))}`);
+  }
+
   /** Une fois la réaction récupérée : tout est effacé du serveur. */
   async cleanup(id) {
     await this._call('DELETE', `/v1/messages/req-${encodeURIComponent(id)}`);
@@ -85,4 +97,4 @@ class RelayBox {
   }
 }
 
-module.exports = { RelayBox, PART, RETRY_DELAYS };
+module.exports = { RelayBox, PART, RETRY_DELAYS, inviteId };

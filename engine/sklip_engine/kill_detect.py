@@ -336,7 +336,7 @@ def pmap(fn, items, workers: int = READERS) -> list:
 
 
 def refine_kills(video: str, events: list[KillEvent], fps: float = 4.0, fine_fps: float = REFINE_FPS,
-                 banner_on: float = BANNER_ON) -> list[KillEvent]:
+                 banner_on: float = BANNER_ON, gpu: bool = False) -> list[KillEvent]:
     """Relit chaque emblème à 10 images/s (seulement ces 2-3 secondes) pour séparer les kills très rapprochés.
     Ne retire jamais un kill : si la relecture en trouve moins, on garde la première lecture."""
     if not events:
@@ -349,7 +349,8 @@ def refine_kills(video: str, events: list[KillEvent], fps: float = 4.0, fine_fps
         a = max(0.0, g[0].t - REFINE_PAD)
         b = g[-1].t + g[-1].duration + REFINE_PAD
         try:
-            return a, _scan_segment(video, w, h, a, b - a, fine_fps, fast=False)[0]
+            # Carte graphique (libre après la lecture de l'image) : mêmes kills, ~1,6× plus vite (29/11).
+            return a, _scan_segment(video, w, h, a, b - a, fine_fps, fast=False, gpu=gpu)[0]
         except Exception:
             return a, []
 

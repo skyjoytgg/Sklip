@@ -6,6 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const CHUNK_EVERY = 5 * 60 * 1000;   // une mesure toutes les 5 min
+// Mode normal (« à la fin du stream ») : Sklip avance quand même pendant les passages calmes (scène de discussion,
+// pause…), par petits morceaux pour s'arrêter vite quand la partie reprend (Sky, 29/11). Rien pendant le jeu.
+const CALM_EVERY = 30 * 1000;
+const CALM_MAX = 10 * 60;            // au plus 10 min de vidéo par morceau (~40 s de calcul)
 const MIN_CHUNK = 60;                // au moins 60 s de vidéo par morceau
 const SAFETY = 20;                   // on ne lit pas les 20 dernières secondes (encore en cours d'écriture)
 const VIDEO_EXT = new Set(['.mkv', '.mp4', '.mov', '.flv', '.ts']);
@@ -17,14 +21,15 @@ function pickRecordingFile(files, recordStartMs) {
 }
 
 /** Prochain morceau à mesurer, ou null s'il est trop court. */
-function nextChunk(doneEnd, elapsedSec) {
+function nextChunk(doneEnd, elapsedSec, max = Infinity) {
   const end = elapsedSec - SAFETY;
-  return end - doneEnd >= MIN_CHUNK ? { start: doneEnd, duration: end - doneEnd } : null;
+  return end - doneEnd >= MIN_CHUNK ? { start: doneEnd, duration: Math.min(max, end - doneEnd) } : null;
 }
 
 class LiveAnalyzer {
-  constructor({ engine, obs, log, dir, onEvent = () => {} }) {
-    Object.assign(this, { engine, obs, log, dir, onEvent });
+  /** `isCalm()` : mode « passages calmes » — ne lit que quand elle renvoie true (sinon : toutes les 5 min). */
+  constructor({ engine, obs, log, dir, onEvent = () => {}, isCalm = null }) {
+    Object.assign(this, { engine, obs, log, dir, onEvent, isCalm });
     this.chunks = [];
     this.doneEnd = 0;
     this.video = null;
@@ -36,7 +41,7 @@ class LiveAnalyzer {
   start(recordStartMs) {
     this.recordStartMs = recordStartMs;
     fs.mkdirSync(this.dir, { recursive: true });
-    this.timer = setInterval(() => this.tick().catch((e) => this.fail(e)), CHUNK_EVERY);
+    this.timer = setInterval(() => this.tick().catch((e) => this.fail(e)), this.isCalm ? CALM_EVERY : CHUNK_EVERY);
   }
 
   fail(e) {
@@ -57,9 +62,10 @@ class LiveAnalyzer {
 
   async tick() {
     if (this.disabled || this.running) return;
+    if (this.isCalm && !this.isCalm()) return;          // en partie : le PC est pour le jeu et OBS
     if (!this.video) this.video = await this.findVideo();
     if (!this.video) return;
-    const c = nextChunk(this.doneEnd, (Date.now() - this.recordStartMs) / 1000);
+    const c = nextChunk(this.doneEnd, (Date.now() - this.recordStartMs) / 1000, this.isCalm ? CALM_MAX : Infinity);
     if (!c) return;
     const out = path.join(this.dir, `chunk-${String(this.chunks.length).padStart(3, '0')}.npz`);
     this.running = this.engine('scan-chunk', { video: this.video, start: c.start, duration: c.duration, out });
@@ -71,7 +77,9 @@ class LiveAnalyzer {
       this.log.info(`Analyse pendant le live : ${Math.round(this.doneEnd / 60)} min mesurées`);
       // Sur la frise : le premier morceau, puis toutes les 30 min (pas 1 marque-page toutes les 5 min).
       const half = Math.floor(this.doneEnd / 1800);
-      if (this.chunks.length === 1 || half > (this.lastHalf || 0)) this.onEvent(`${Math.round(this.doneEnd / 60)} min déjà analysées`, 'ok');
+      if (this.chunks.length === 1 || half > (this.lastHalf || 0)) {
+        this.onEvent(`${Math.round(this.doneEnd / 60)} min déjà analysées${this.isCalm ? ' (pendant les pauses)' : ''}`, 'ok');
+      }
       this.lastHalf = half;
     } finally {
       this.running = null;
@@ -86,4 +94,4 @@ class LiveAnalyzer {
   }
 }
 
-module.exports = { LiveAnalyzer, pickRecordingFile, nextChunk, CHUNK_EVERY };
+module.exports = { LiveAnalyzer, pickRecordingFile, nextChunk, CHUNK_EVERY, CALM_EVERY, CALM_MAX };

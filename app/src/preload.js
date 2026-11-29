@@ -74,5 +74,10 @@ contextBridge.exposeInMainWorld('sklip', {
   friendsRefuse: (id) => ipcRenderer.invoke('friends:refuse', id),
   friendsRequest: (folder, clip, to) => ipcRenderer.invoke('friends:request', folder, clip, to),
   friendsCheck: () => ipcRenderer.invoke('friends:check'),
+  friendsInvites: () => ipcRenderer.invoke('friends:invites'),
+  friendsInviteAnswer: (who, accepted) => ipcRenderer.invoke('friends:inviteAnswer', who, accepted),
   onFriendsEvent: on('friends:event'),
+  recordingStatus: () => ipcRenderer.invoke('recording:status'),
+  storageInfo: () => ipcRenderer.invoke('storage:info'),
+  storageChoose: (choice) => ipcRenderer.invoke('storage:choose', choice),
 });

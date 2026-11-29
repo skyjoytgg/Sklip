@@ -20,7 +20,7 @@ function engineCommand({ packaged, resourcesPath, devEngineDir }) {
  * Lance une commande du moteur. `onProgress({fraction, message})` reçoit l'avancement.
  * Le moteur tourne en priorité basse pour ne pas faire baisser les FPS pendant le stream.
  */
-function runEngine(location, command, params = {}, onProgress) {
+function runEngine(location, command, params = {}, onProgress, onSpawn) {
   const { cmd, args, cwd } = engineCommand(location);
   return new Promise((resolve, reject) => {
     const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
@@ -30,6 +30,7 @@ function runEngine(location, command, params = {}, onProgress) {
     }
     const child = spawn(cmd, [...args, command], { cwd, env, windowsHide: true });
     try { require('node:os').setPriority(child.pid, 10); } catch { /* pas bloquant */ }
+    if (onSpawn && child.pid) onSpawn(child.pid);   // analyse : pour la mettre en pause pendant un enregistrement
     let buffer = '';
     let result = null;
     let error = null;
@@ -59,4 +60,67 @@ function runEngine(location, command, params = {}, onProgress) {
   });
 }
 
-module.exports = { runEngine, engineCommand };
+/**
+ * Moteur qui reste ouvert pour les petites commandes (miniatures, cadrage, sous-titres…) : plus de ~1 s de
+ * démarrage à chaque fois, et Whisper reste chargé (optimisation du 29/11). Les grosses tâches (analyse, export,
+ * capture) gardent leur propre processus (pause, priorité). S'il plante, il est relancé à la demande suivante.
+ * `spawnFn` : pour les tests.
+ */
+function createWorker(location, { spawnFn = spawn, log = () => {}, idleMs = 5 * 60 * 1000 } = {}) {
+  let child = null;
+  let idle = null;   // fermé après 5 min sans demande : Whisper ne garde pas ~0,5 Go de mémoire pendant le jeu
+  const rest = () => {
+    clearTimeout(idle);
+    if (!pending.size && child && idleMs) { idle = setTimeout(() => { if (!pending.size) api.close(); }, idleMs); if (idle.unref) idle.unref(); }
+  };
+  let nextId = 1;
+  const pending = new Map();
+  function start() {
+    const { cmd, args, cwd } = engineCommand(location);
+    const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
+    if (location.packaged) env.PATH = `${path.join(location.resourcesPath, 'ffmpeg')}${path.delimiter}${env.PATH || ''}`;
+    const c = spawnFn(cmd, [...args, 'serve'], { cwd, env, windowsHide: true });
+    try { require('node:os').setPriority(c.pid, 10); } catch { /* pas bloquant */ }
+    let buffer = '';
+    c.stdout.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      let i;
+      while ((i = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, i).trim();
+        buffer = buffer.slice(i + 1);
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        const job = pending.get(msg.id);
+        if (!job) continue;
+        if (msg.type === 'progress') { if (job.onProgress) job.onProgress(msg); }
+        else if (msg.type === 'result') { pending.delete(msg.id); job.resolve(msg.data); rest(); }
+        else if (msg.type === 'error') { pending.delete(msg.id); job.reject(new Error(msg.message)); rest(); }
+      }
+    });
+    let stderr = '';
+    c.stderr.on('data', (d) => { stderr = (stderr + d.toString('utf8')).slice(-2000); });
+    const fail = (why) => {
+      if (child === c) child = null;
+      for (const [id, job] of pending) { if (job.child !== c) continue; pending.delete(id); job.reject(new Error(`Moteur Sklip : ${why} ${stderr.slice(-300)}`)); }
+    };
+    c.on('error', (e) => { log(`moteur léger : ${e.message}`); fail(e.message); });
+    c.on('close', (code) => fail(`arrêté (${code})`));
+    child = c;
+  }
+  const api = {
+    run(command, params = {}, onProgress) {
+      clearTimeout(idle);
+      if (!child) start();
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject, onProgress, child });
+        try { child.stdin.write(JSON.stringify({ id, command, params }) + '\n'); } catch (e) { pending.delete(id); reject(e); }
+      });
+    },
+    close() { clearTimeout(idle); if (child) { try { child.stdin.end(); } catch { /* déjà fermé */ } child = null; } },
+    get running() { return !!child; },
+  };
+  return api;
+}
+
+module.exports = { runEngine, engineCommand, createWorker };

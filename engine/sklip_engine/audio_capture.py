@@ -255,6 +255,8 @@ class TrackRecorder(threading.Thread):
         self.frames = 0
         self.source = None
         self.error = None
+        self.peak = 0.0             # niveau le plus fort depuis le dernier état écrit (0 à 1), pour l'accueil de l'appli
+        self.heard = None           # dernier instant (s depuis t0) où du vrai son est arrivé
 
     def _pad_to(self, wav, t: float):
         """Ajoute du silence pour que la piste atteigne l'instant `t` (secondes depuis t0)."""
@@ -263,6 +265,22 @@ class TrackRecorder(threading.Thread):
             n = want - self.frames
             wav.writeframesraw(b"\0" * (n * BLOCK))
             self.frames += n
+
+    def _level(self, raw: bytes):
+        import numpy as np
+        a = np.frombuffer(raw, dtype="<i2")
+        if a.size:
+            p = float(np.abs(a.astype(np.int32)).max()) / 32768.0
+            if p > 0.003:                                        # plus qu'un souffle
+                self.heard = time.time() - self.t0
+            self.peak = max(self.peak, p)
+
+    def state(self) -> dict:
+        """État pour l'appli : logiciel capté, niveau récent, dernier son entendu."""
+        p, self.peak = self.peak, 0.0
+        now = time.time() - self.t0
+        return {"source": self.source, "level": round(min(1.0, p), 3), "seconds": round(self.frames / RATE, 1),
+                "heard_ago": None if self.heard is None else round(now - self.heard, 1), "error": self.error}
 
     def _open_client(self, C):
         if self.spec.get("device"):
@@ -324,6 +342,8 @@ class TrackRecorder(threading.Thread):
                             self._pad_to(wav, time.time() - self.t0 - frames / RATE)
                             raw = b"\0" * (frames * BLOCK) if flags & AUDCLNT_BUFFERFLAGS_SILENT else \
                                 ctypes.string_at(data, frames * BLOCK)
+                            if not flags & AUDCLNT_BUFFERFLAGS_SILENT:
+                                self._level(raw)
                             wav.writeframesraw(raw)
                             self.frames += frames
                         cap.ReleaseBuffer(frames)
@@ -335,6 +355,21 @@ class TrackRecorder(threading.Thread):
                     except Exception:
                         pass
                 self._pad_to(wav, time.time() - self.t0)
+
+
+STATUS_EVERY = 2.0          # état écrit toutes les 2 s (l'accueil de l'appli montre que ça enregistre)
+
+
+def write_status(path: str, t0: float, recs) -> None:
+    """status.json : {at, started_at, tracks: {nom: {source, level, seconds, heard_ago, error}}} (écrit d'un coup)."""
+    data = {"at": time.time(), "started_at": t0, "tracks": {r.name_: r.state() for r in recs}}
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass                        # fichier lu au même moment par l'appli : on réécrira dans 2 s
 
 
 def capture(folder: str, tracks: dict | None = None, max_seconds: float | None = None, progress=None) -> dict:
@@ -358,10 +393,15 @@ def capture(folder: str, tracks: dict | None = None, max_seconds: float | None =
     if progress:
         progress(0.0, f"Capture démarrée à {t0:.3f}")
     info_path = os.path.join(folder, "capture.json")
+    status_path = os.path.join(folder, "status.json")
+    last_status = 0.0
     while not stop.is_set():
         time.sleep(0.25)
         if os.path.exists(stop_file) or (max_seconds and time.time() - t0 >= max_seconds):
             stop.set()
+        if time.time() - last_status >= STATUS_EVERY:
+            last_status = time.time()
+            write_status(status_path, t0, recs)
     for r in recs:
         r.join(5)
     info = {"started_at": t0, "stopped_at": time.time(),
