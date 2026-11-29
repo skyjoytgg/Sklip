@@ -87,7 +87,7 @@ const mock = (() => {
     openVideo: async () => null,
     analyzeVideo: async () => ({ folder: 'demo' }),
     reanalyze: async () => { await new Promise((r) => setTimeout(r, 1500)); return { folder: 'demo' }; },
-    appVersion: async () => '0.1.16',
+    appVersion: async () => '0.1.17',
     analysisCancel: async () => true,
     analysisResume: async () => null,
     analysisDropInterrupted: async () => true,

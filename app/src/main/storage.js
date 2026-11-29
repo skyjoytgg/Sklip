@@ -24,7 +24,9 @@ function listDrives({ statfs = fs.statfsSync, exists = fs.existsSync } = {}) {
 
 /** Dossier de Sklip pour un disque ou un dossier choisi : « D:\ » → « D:\Sklip », un dossier reste tel quel. */
 function rootFor(choice) {
-  const p = path.win32.resolve(String(choice || ''));
+  const raw = String(choice || '').trim();
+  // « d: » seul = « dossier courant sur D: » pour Windows (CI v0.1.16) : c'est bien le disque qu'on veut.
+  const p = /^[A-Za-z]:[\\/]?$/.test(raw) ? raw.slice(0, 2) + '\\' : path.win32.resolve(raw);
   return /^[A-Za-z]:\\?$/.test(p) ? path.win32.join(p.slice(0, 2) + '\\', 'Sklip') : p;
 }
 
