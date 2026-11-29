@@ -940,3 +940,14 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
    au mot de passe, aux MP, aux revenus, aux réglages de chaîne, ni d'écriture dans le chat. Tout reste sur le PC ;
    seule exception : le relais « Amis de confiance » voit le pseudo pour acheminer les extraits. Comment retirer l'accès.
    À garder vrai si on ajoute un jour une permission Twitch.
+10. **Réanalyse bloquée sur 1 %** (Sky, v0.1.17, live de 4 h 22) : l'image était en cache, mais voice.json v1
+    (avant le 28/11) oblige à réécouter toute la voix (~4,5 min par heure, mesuré) alors que la barre comptait 0 s
+    pour cette étape. `_plan` : la voix compte maintenant `PER_HOUR["voice"]` quand elle doit être refaite et que
+    l'image est déjà faite (`_voice_cached`, même règle que `_listen`) ; 1re analyse inchangée (voix lue pendant l'image).
+11. **Mises à jour proposées** (Sky : « quand une maj est dispo elle soit proposée, ça ne se met pas à jour chez
+    mes potes ») : avant, `checkForUpdatesAndNotify()` une fois au lancement, téléchargement silencieux, installation
+    seulement à la fermeture (Sklip fermé trop tôt → rien). `app/src/main/updater.js` : recherche au lancement puis
+    toutes les 2 h, journalisée ; bouton « ⬆️ Mettre à jour » dans la barre de gauche
+    (`UpdateButton`, Sky 30/11 : « uniquement si une mise à jour est disponible »), visible seulement quand la nouvelle
+    version est téléchargée (« Mise à jour… 42 % » pendant le téléchargement) ; clic → confirmation, quitAndInstall
+    silencieux + relance (l'analyse en cours est reprise). Sans clic : installée à la fermeture. Les potes reçoivent le bandeau à partir de la version suivante.

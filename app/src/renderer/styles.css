@@ -506,3 +506,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .privacy-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .privacy ul { margin: 4px 0 0; padding-left: 18px; color: var(--soft); }
 @media (max-width: 700px) { .privacy-cols { grid-template-columns: 1fr; } }
+/* Bouton « Mettre à jour » (barre de gauche) : seulement quand une nouvelle version est prête (updater.js) */
+.update-btn { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 10px; padding: 9px 12px; font-size: 13px; }
+.update-btn .note { color: rgba(255,255,255,.75); font-size: 11px; }
+.update-dl { color: var(--soft); font-size: 12px; }

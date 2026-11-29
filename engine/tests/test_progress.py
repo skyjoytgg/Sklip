@@ -70,3 +70,23 @@ def test_unknown_stage_ignored():
     st, out, _ = make([("a", 10)])
     st.start("x", "inconnue")
     assert out == []
+
+
+def test_reanalyse_ancienne_voix_compte_dans_la_barre(tmp_path):
+    """Sky 29/11 : réanalyse d'un live de 4 h 22 (image en cache, voice.json v1) → « reste longtemps sur 1 % »."""
+    import json
+    from sklip_engine.analyze import _plan
+    for name in ("scan.npz", "hud.npz", "cam.json"):
+        (tmp_path / name).write_bytes(b"")
+    (tmp_path / "voice.json").write_text(json.dumps({"found": [], "speech": []}))
+    plan = dict(_plan(4.37 * 3600, str(tmp_path), None, None, None, None, None, 300))
+    assert plan["image"] == 0
+    assert plan["voice"] > 900                       # ~18 min de réécoute : la plus grosse part de la barre
+    assert plan["voice"] / sum(plan.values()) > 0.5
+    (tmp_path / "voice.json").write_text(json.dumps({"v": 2, "found": [], "speech": []}))
+    assert dict(_plan(4.37 * 3600, str(tmp_path), None, None, None, None, None, 300))["voice"] == 0
+    # Première analyse : la voix est lue pendant l'image, presque rien à attendre en plus.
+    (tmp_path / "scan.npz").unlink()
+    (tmp_path / "voice.json").unlink()
+    first = dict(_plan(4.37 * 3600, str(tmp_path), None, None, None, None, None, 300))
+    assert first["voice"] == 10

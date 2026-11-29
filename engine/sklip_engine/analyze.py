@@ -177,7 +177,7 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
 # En secondes par heure de vidéo, ou par seconde de clips proposés pour ce qui est lu clip par clip.
 # Après les optimisations du 29/11 (même VOD : 21 min) : webcam et voix lues pendant l'image (plus d'attente),
 # relecture des kills / bannières / agents ~5 min 20 après l'image, vocal du jeu ~4× plus rapide.
-PER_HOUR = {"image": 175, "moments": 52}      # 3e mesure (kills sur la carte graphique, agents en parallèle) : 16 min
+PER_HOUR = {"image": 175, "moments": 52, "voice": 270}      # 3e mesure (kills sur la carte graphique, agents en parallèle) : 16 min
 PER_CLIP_SECOND = {"gamechat": 0.06, "chatread": 0.2, "vocal": 0.12, "discord": 0.3}
 LONG_EXTRA_CLIP_SECONDS = 1150       # best-of + vidéos YouTube ajoutés aux longs lives (~20 min de clips pour 3 h 20)
 
@@ -208,9 +208,13 @@ def _plan(duration, cache, partial_scans, capture, known_tracks, chat, agents_di
         image *= max(0.05, 1 - done / duration) if duration else 1.0
     clips = clip_seconds
     live_tracks = bool(capture and capture.get("info")) or bool(known_tracks)
+    # Voix (rires, cris) : lue en même temps que l'image, donc attendue seulement pour ce qui dépasse l'image.
+    # Réanalyse d'un live plus ancien (voice.json v1, Sky 29/11 : « reste longtemps sur 1 % ») : toute la piste
+    # est réécoutée (~4,5 min par heure) alors que l'image, déjà faite, ne prend plus rien.
+    voice = 0.0 if _voice_cached(cache, known_tracks) else (10.0 if image else PER_HOUR["voice"] * h)
     return [("image", image), ("hud", 3), ("cam", 2),
             ("sync", 0),                              # calage des pistes : pendant l'image aussi
-            ("voice", 0.0 if has("voice.json") else 10), ("laughs", 0),
+            ("voice", voice), ("laughs", 0),
             ("moments", 5 if has("ceremonies-v2.json") and has("roster.json") else PER_HOUR["moments"] * h + 5), ("gamechat", PER_CLIP_SECOND["gamechat"] * clips),
             ("chatread", PER_CLIP_SECOND["chatread"] * clips if chat else 0),
             ("vocal", PER_CLIP_SECOND["vocal"] * clips if agents_dir else 0),
@@ -477,6 +481,16 @@ def _find_cam(video, cache, duration, hud_ready):
     with open(cam_file, "w", encoding="utf-8") as f:
         json.dump({"cam": cam}, f)
     return cam
+
+
+def _voice_cached(cache, known_tracks) -> bool:
+    """voice.json réutilisable tel quel (même règle que `_listen`) ?"""
+    try:
+        with open(os.path.join(cache, "voice.json"), encoding="utf-8") as f:
+            v = json.load(f).get("v", 1)
+    except (OSError, ValueError, AttributeError):
+        return False
+    return v >= VOICE_VERSION or bool((known_tracks or {}).get("mic"))
 
 
 def _listen(video, cache, capture, known_tracks):

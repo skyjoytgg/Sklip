@@ -197,6 +197,7 @@ const pending = {
   update(o) { const cur = this.read(); if (cur) this.write({ ...cur, ...o }); },
   clear() { try { fs.rmSync(this.file(), { force: true }); } catch { /* déjà parti */ } },
 };
+let updater = null;            // mises à jour (updater.js), seulement dans l'appli installée
 let interrupted = null;        // analyse interrompue trouvée au lancement (Accueil : Reprendre / Abandonner)
 let quitting = false;          // Sklip se ferme : l'analyse coupée reste notée pour être reprise
 let cancelling = false;        // bouton « Annuler »
@@ -827,6 +828,8 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('update:state', () => (updater ? updater.state() : { status: 'idle' }));
+  ipcMain.handle('update:install', () => (updater ? updater.install() : false));
   ipcMain.handle('project:save', (_e, folder, theme, project) => {
     if (!folder || !fs.existsSync(path.join(folder, 'session.json')) || !/^[\w-]+$/.test(theme)) return false;
     fs.writeFileSync(path.join(folder, `montage-${theme}.json`), JSON.stringify(project));
@@ -981,8 +984,13 @@ app.whenReady().then(() => {
   startTwitchLive();
 
   if (app.isPackaged) {
-    // Mises à jour automatiques au lancement (GitHub Releases).
-    try { require('electron-updater').autoUpdater.checkForUpdatesAndNotify(); } catch { /* hors ligne */ }
+    // Mises à jour (GitHub Releases) : cherchées au lancement puis toutes les 2 h, proposées dans un bandeau.
+    try {
+      updater = require('./updater').createUpdater({
+        autoUpdater: require('electron-updater').autoUpdater, log, onChange: (st) => send('update:state', st),
+      });
+      updater.start();
+    } catch (e) { log.warn('Mise à jour :', e); }
   }
 });
 

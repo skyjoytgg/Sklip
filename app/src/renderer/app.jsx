@@ -22,6 +22,31 @@ function useTick(on, ms = 10000) {
   useEffect(() => { if (!on) return undefined; const t = setInterval(() => set((n) => n + 1), ms); return () => clearInterval(t); }, [on]);
 }
 
+/**
+ * Bouton « Mettre à jour » (Sky, 30/11 : « un bouton mettre à jour qui s'affiche uniquement si une mise à jour est
+ * disponible »). Sklip demande à GitHub au lancement puis toutes les 2 h s'il y a une version plus récente
+ * (updater.js) et la télécharge en fond ; le bouton apparaît dans la barre de gauche dès qu'elle est prête.
+ * Sans clic, elle s'installe quand on ferme Sklip.
+ */
+function UpdateButton({ analysis = {} }) {
+  const [st, setSt] = useState({ status: 'idle' });
+  useEffect(() => { api.updateState().then(setSt).catch(() => {}); return api.onUpdateState(setSt); }, []);
+  if (st.status === 'downloading') {
+    return <div className="pill update-dl" title="Nouvelle version en téléchargement">⬇️ Mise à jour… {st.percent ? `${st.percent} %` : ''}</div>;
+  }
+  if (st.status !== 'ready') return null;
+  const go = () => {
+    const msg = analysis.running
+      ? `Installer Sklip v${st.version} ? Une analyse est en cours : Sklip redémarre et la reprend là où elle en était.`
+      : `Installer Sklip v${st.version} ? Sklip va redémarrer (une dizaine de secondes).`;
+    if (window.confirm(msg)) api.updateInstall();
+  };
+  return (
+    <button className="btn update-btn" onClick={go} title={`Nouvelle version prête : v${st.version}`}>
+      ⬆️ Mettre à jour<span className="note">v{st.version}</span>
+    </button>);
+}
+
 function Sidebar({ page, setPage, obs, analysis = {} }) {
   useTick(analysis.running);
   const [mk, setMk] = useState(null);
@@ -45,6 +70,7 @@ function Sidebar({ page, setPage, obs, analysis = {} }) {
           {id === 'reglages' && friendNews > 0 && <span className="nav-badge" title="Tes potes t'attendent (Réglages → Amis)">{friendNews}</span>}</button>
       ))}
       <div className="grow" />
+      <UpdateButton analysis={analysis} />
       <div className="pill"><span className={'dot' + (obs.connected ? ' ok' : '')} />OBS {obs.connected ? 'connecté' : 'non connecté'}</div>
       <div className="pill"><span className={'dot' + (obs.streaming ? ' live' : '')} />{obs.streaming ? 'En live' : 'Hors live'}</div>
       {analysis.running && (
@@ -101,7 +127,7 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
   useTick(!!running);
   return (
     <>
-      <h1>Salut 👋{version && <span className="version-tag" title="Version de Sklip installée (mise à jour toute seule au lancement)">v{version}</span>}</h1>
+      <h1>Salut 👋{version && <span className="version-tag" title="Version de Sklip installée. Quand une nouvelle version est prête, le bouton « Mettre à jour » apparaît à gauche.">v{version}</span>}</h1>
       <p className="sub">Sklip observe OBS sans jamais modifier tes réglages, et monte tes meilleurs moments.</p>
       <div className="cards">
         <div className="card"><h3>OBS</h3><div className="big">{obs.connected ? 'Connecté' : 'En attente'}</div>
