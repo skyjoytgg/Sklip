@@ -58,9 +58,17 @@ jobs:
 
       - name: Tests de l'appli
         working-directory: app
+        shell: pwsh
         run: |
           npm install
-          npm test
+          # Comme pour le moteur : les tests en échec sont affichés en « annotations » (visibles sans se connecter).
+          npm test 2>&1 | Tee-Object -FilePath npmtest.txt
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content npmtest.txt | Select-String -Pattern '✖|not ok|Error|error:|expected|actual' |
+              Select-Object -First 25 | ForEach-Object { Write-Output "::error::$($_.Line.Trim())" }
+            exit $code
+          }
 
       # electron-builder envoie l'installeur, le blockmap et latest.yml en parallèle : si la release n'existe pas
       # encore, chacun la crée et on obtient deux releases du même tag (v0.1.0 et v0.1.1, 26/11), dont une sans

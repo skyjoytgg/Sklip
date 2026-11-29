@@ -87,6 +87,10 @@ const mock = (() => {
     openVideo: async () => null,
     analyzeVideo: async () => ({ folder: 'demo' }),
     reanalyze: async () => { await new Promise((r) => setTimeout(r, 1500)); return { folder: 'demo' }; },
+    appVersion: async () => '0.1.16',
+    analysisCancel: async () => true,
+    analysisResume: async () => null,
+    analysisDropInterrupted: async () => true,
     analysisStatus: async () => { try { const d = JSON.parse(localStorage.getItem('demoAnalysis') || 'null'); if (d) return { ...d, startedAt: Date.now() - d.ago * 1000 }; } catch { /* aperçu */ } return { running: false }; },
     editorSession: async (_f, theme) => ({ ...DEMO_SESSION, theme: theme || 'kills', themes: ['kills', 'drole'] }),
     sessionRetarget: async (_f, theme, seconds) => {

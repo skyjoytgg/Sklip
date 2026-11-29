@@ -61,6 +61,8 @@ function Sidebar({ page, setPage, obs, analysis = {} }) {
 function Accueil({ settings, setSettings, obs, analysis, openSession, setPage }) {
   const [job, setJob] = useState(null);
   const [error, setError] = useState(null);
+  const [version, setVersion] = useState('');
+  useEffect(() => { api.appVersion().then(setVersion).catch(() => {}); }, []);
   useEffect(() => api.onEngineProgress((p) => p.command === 'analyze' && setJob((j) => j && ({ ...j, ...p }))), []);
   const themes = settings.themes || [];
   const toggle = async (id) => {
@@ -75,14 +77,31 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
     try {
       const r = await api.analyzeVideo(video);
       openSession(r.folder);
-    } catch (e) { setError(String(e.message || e)); }
+    } catch (e) { if (!/annulée/.test(String(e.message || e))) setError(String(e.message || e)); }
     setJob(null);
   };
+  // « Annuler » : ce qui a été lu est perdu (le dossier commencé est retiré), l'enregistrement OBS ne bouge pas.
+  const cancel = async () => {
+    if (!window.confirm("Annuler l'analyse en cours ? Ce qui est déjà lu sera perdu (ta vidéo, elle, ne bouge pas).")) return;
+    await api.analysisCancel();
+  };
+  const resume = async () => {
+    setError(null);
+    try {
+      const r = await api.analysisResume();
+      if (r && r.folder) openSession(r.folder);
+    } catch (e) { if (!/annulée/.test(String(e.message || e))) setError(String(e.message || e)); }
+  };
+  const drop = async () => {
+    if (!window.confirm("Abandonner cette analyse ? Ce qui est déjà lu sera perdu (ta vidéo, elle, ne bouge pas).")) return;
+    await api.analysisDropInterrupted();
+  };
+  const stopped = !analysis.running && analysis.interrupted;
   const running = analysis.running || job;
   useTick(!!running);
   return (
     <>
-      <h1>Salut 👋</h1>
+      <h1>Salut 👋{version && <span className="version-tag" title="Version de Sklip installée (mise à jour toute seule au lancement)">v{version}</span>}</h1>
       <p className="sub">Sklip observe OBS sans jamais modifier tes réglages, et monte tes meilleurs moments.</p>
       <div className="cards">
         <div className="card"><h3>OBS</h3><div className="big">{obs.connected ? 'Connecté' : 'En attente'}</div>
@@ -105,9 +124,22 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
         {settings.lastSessionFolder && <button className="btn ghost" onClick={() => openSession(settings.lastSessionFolder)}>Ouvrir le dernier stream</button>}
       </div>
       <p className="note">Après un live, Sklip analyse tout seul ton enregistrement OBS (sauf en mode manuel). Une VOD Twitch téléchargée s'ouvre avec « Analyser une vidéo ».</p>
+      {stopped && (
+        <div className="card interrupted" style={{ marginTop: 20 }}>
+          <div><b>Analyse interrompue</b> — {stopped.title || 'ta vidéo'}</div>
+          <div className="note">Sklip a été fermé (ou s'est arrêté) pendant l'analyse. En la reprenant, ce qui est déjà fait n'est pas refait.</div>
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="btn" onClick={resume}>Reprendre l'analyse</button>
+            <button className="btn ghost" onClick={drop}>Abandonner</button>
+          </div>
+        </div>
+      )}
       {running && (
         <div className="card" style={{ marginTop: 20 }}>
-          <div><b>{analysis.paused ? 'Analyse en pause' : 'Analyse en cours'}</b>{analysis.title ? ` — ${analysis.title}` : ''}</div>
+          <div className="row nowrap" style={{ justifyContent: 'space-between' }}>
+            <div><b>{analysis.paused ? 'Analyse en pause' : 'Analyse en cours'}</b>{analysis.title ? ` — ${analysis.title}` : ''}</div>
+            {analysis.running && <button className="btn ghost sm" onClick={cancel} title="Arrête l'analyse (ta vidéo ne bouge pas)">Annuler</button>}
+          </div>
           <div className="row nowrap" style={{ justifyContent: 'space-between' }}>
             <div className="note">{(job && job.message) || analysis.message || 'Lecture de la vidéo…'}</div>
             <div className="note"><b>{percent(job || analysis)}</b>{remaining({ running: true, ...(job || analysis) }) ? ` · ${remaining({ running: true, ...(job || analysis) })}` : ''}</div>

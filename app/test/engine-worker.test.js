@@ -5,7 +5,8 @@ const path = require('node:path');
 const { createWorker, engineCommand } = require('../src/main/engine-bridge');
 
 const location = { packaged: false, devEngineDir: path.join(__dirname, '..', '..', 'engine') };
-const hasEngine = fs.existsSync(engineCommand(location).cmd) || engineCommand(location).cmd === 'python';
+// Seulement là où le moteur de développement est installé (engine, dossier .venv) : pas sur le serveur de construction.
+const hasEngine = fs.existsSync(engineCommand(location).cmd);
 
 test('moteur léger : plusieurs demandes, un seul démarrage, relancé s’il s’arrête', { skip: !hasEngine && 'moteur absent' }, async () => {
   const w = createWorker(location);

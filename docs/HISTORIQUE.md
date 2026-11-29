@@ -921,3 +921,22 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
      jeu (`live-analysis.js`, `isCalm`). À la fin du live il ne reste que le reste ; la barre en tient compte.
      Le mode « Pendant le stream » ne change pas (toutes les 5 min). Pas encore essayé pendant un vrai live (un
      enregistrement MP4 n'est pas lisible pendant l'écriture : Sklip le voit et lit tout à la fin, comme avant).
+8. **Version visible, reprise d'analyse, bouton Annuler** (Sky : « la version visible à l'accueil », « ajoute une
+   reprise d'analyse », « et un bouton annuler ») :
+   - Accueil : pastille « v0.1.15 » à côté de « Salut » (`app:version`).
+   - Lecture de l'image gardée morceau par morceau (`.sklip/scan-parts`, `kill_detect.scan_video(parts_dir=…)`).
+     Analyse notée dans `analyse-en-cours.json` (userData) avec son dossier (message moteur `folder`). Sklip fermé
+     ou planté : à la réouverture, « Analyse interrompue » → **Reprendre** (même dossier, ce qui est fait n'est pas
+     refait) ou **Abandonner** (dossier commencé retiré, vidéo intacte). Essai réel : coupée après 3 morceaux sur 20,
+     reprise → les 3 morceaux relus instantanément, la suite continue.
+   - Quand Sklip se ferme pendant une analyse, le moteur est arrêté (avant : il continuait caché, sans affichage).
+   - Bouton **Annuler** sur l'analyse en cours (confirmation) : moteur + FFmpeg arrêtés, dossier commencé retiré ;
+     les analyses en attente continuent.
+   - Construction GitHub v0.1.15 en échec à « Tests de l'appli » (journal illisible sans connexion) : les tests en
+     échec s'affichent maintenant en annotations ; le test du moteur léger ne tourne qu'avec engine\.venv.
+9. **Confidentialité Twitch** (Sky : « on doit se connecter avec Twitch, ils ont accès à nos infos ? » → « oui ajoute ») :
+   bloc repliable « 🔒 Ce que Sklip voit (et ne voit pas) » sous le bouton Twitch (tuto et Réglages,
+   `twitch-block.jsx` → `PrivacyNote`). Une seule permission demandée (`user:read:chat`) ; pas d'accès à l'e-mail,
+   au mot de passe, aux MP, aux revenus, aux réglages de chaîne, ni d'écriture dans le chat. Tout reste sur le PC ;
+   seule exception : le relais « Amis de confiance » voit le pseudo pour acheminer les extraits. Comment retirer l'accès.
+   À garder vrai si on ajoute un jour une permission Twitch.

@@ -14,6 +14,7 @@ Les mesures brutes sont renvoyées (et peuvent être sauvegardées) pour régler
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -201,8 +202,12 @@ def _read_segment(video: str, w: int, h: int, start: float, dur: float, fps: flo
 
 
 def scan_video(video: str, fps: float = 4.0, start: float = 0.0, duration: float | None = None,
-               workers: int = 1, segment: float = 600.0, progress=None, gpu: bool = False) -> Scan:
+               workers: int = 1, segment: float = 600.0, progress=None, gpu: bool = False,
+               parts_dir: str | None = None) -> Scan:
     """Mesure l'emblème et l'icône de spectateur sur toute la vidéo (ou une partie).
+
+    `parts_dir` : chaque segment lu y est gardé (seg-<début>.npz) ; une analyse interrompue (Sklip fermé, plantage,
+    « Annuler ») reprend au segment suivant au lieu de tout relire (Sky, 29/11).
 
     La vidéo est découpée en segments de `segment` secondes. Un seul FFmpeg à la fois suffit : il utilise
     déjà tous les cœurs, et plusieurs en parallèle se gênent (mesuré : 4 en parallèle = 8× au lieu de 16×).
@@ -215,8 +220,24 @@ def scan_video(video: str, fps: float = 4.0, start: float = 0.0, duration: float
     results: dict[float, tuple] = {}
     done = 0
 
+    def part(s0):
+        return os.path.join(parts_dir, f"seg-{int(round(s0 * 1000)):010d}-{int(segment)}-{fps:g}.npz") if parts_dir else None
+
     def job(s0):
-        return s0, _scan_segment(video, w, h, s0, min(segment, end - s0), fps, gpu=gpu)
+        f = part(s0)
+        if f and os.path.exists(f):
+            try:
+                with np.load(f) as z:
+                    return s0, (list(z["banner"]), list(z["spec"]))
+            except Exception:
+                pass                                   # morceau abîmé (coupure pendant l'écriture) : relu
+        res = _scan_segment(video, w, h, s0, min(segment, end - s0), fps, gpu=gpu)
+        if f:
+            os.makedirs(parts_dir, exist_ok=True)
+            tmp = f + ".tmp.npz"
+            np.savez(tmp, banner=np.array(res[0], np.float32), spec=np.array(res[1], np.float32))
+            os.replace(tmp, f)
+        return s0, res
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for s0, res in ex.map(job, seg_starts):

@@ -43,7 +43,7 @@ function runEngine(location, command, params = {}, onProgress, onSpawn) {
         if (!line) continue;
         let msg;
         try { msg = JSON.parse(line); } catch { continue; }
-        if (msg.type === 'progress' && onProgress) onProgress(msg);
+        if ((msg.type === 'progress' || msg.type === 'folder') && onProgress) onProgress(msg);   // folder : dossier du live choisi
         else if (msg.type === 'result') result = msg.data;
         else if (msg.type === 'error') error = new Error(msg.message);
       }

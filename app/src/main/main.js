@@ -4,7 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Notification, g
 const path = require('node:path');
 const fs = require('node:fs');
 const { ObsWatcher } = require('./obs-watcher');
-const { runEngine, engineCommand, createWorker } = require('./engine-bridge');
+const { runEngine, createWorker } = require('./engine-bridge');
 const { Settings, themeTargets } = require('./settings');
 const { TwitchAuth, TwitchLive } = require('./twitch');
 const tm = require('./twitch-moments');
@@ -126,6 +126,13 @@ const engineLocation = () => ({
   devEngineDir: path.join(__dirname, '..', '..', '..', 'engine'),
 });
 
+/** Arrête un processus et tout ce qu'il a lancé (moteur + FFmpeg). Gelé (pause) ou non, ça marche. */
+function killTree(pid) {
+  try {
+    require('node:child_process').spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10000 });
+  } catch (e) { log.warn('Arrêt du moteur :', e); }
+}
+
 const libraryRoot = () => settings.get().libraryRoot || path.join(app.getPath('documents'), 'Sklip');
 const defaultRoot = () => path.join(app.getPath('documents'), 'Sklip');
 /** Dossier actuel de Sklip puis les anciens (avant un changement de disque) : leurs lives restent visibles. */
@@ -159,6 +166,10 @@ async function engine(command, params = {}) {
       return r;
     }
     const r = await runEngine(engineLocation(), command, params, (p) => {
+      if (p.type === 'folder') {               // dossier du live choisi : noté pour reprendre après une interruption
+        if (command === 'analyze' && analysisRunning) { analysisRunning.folder = p.path; pending.update({ folder: p.path }); }
+        return;
+      }
       if (command === 'analyze' && analysisRunning) Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
       send('engine:progress', { command, ...p });
     }, command === 'analyze' ? (pid) => analysisPause.attach(pid) : undefined);
@@ -175,6 +186,22 @@ async function engine(command, params = {}) {
 const pendingDir = () => path.join(app.getPath('userData'), 'pending');
 
 /**
+ * Analyse en cours notée sur le disque (Sky, 29/11 : « ajoute une reprise d'analyse ») : si Sklip est fermé ou
+ * plante pendant une analyse, l'accueil propose de la reprendre — le moteur repart de ce qui est déjà fait
+ * (morceaux de l'image, score, voix… gardés dans le dossier du live).
+ */
+const pending = {
+  file: () => path.join(app.getPath('userData'), 'analyse-en-cours.json'),
+  read() { try { return JSON.parse(fs.readFileSync(this.file(), 'utf8')); } catch { return null; } },
+  write(o) { try { fs.writeFileSync(this.file(), JSON.stringify(o)); } catch (e) { log.warn('Analyse en cours :', e); } },
+  update(o) { const cur = this.read(); if (cur) this.write({ ...cur, ...o }); },
+  clear() { try { fs.rmSync(this.file(), { force: true }); } catch { /* déjà parti */ } },
+};
+let interrupted = null;        // analyse interrompue trouvée au lancement (Accueil : Reprendre / Abandonner)
+let quitting = false;          // Sklip se ferme : l'analyse coupée reste notée pour être reprise
+let cancelling = false;        // bouton « Annuler »
+
+/**
  * Analyse complète d'une vidéo → dossier du stream (session.json) → l'éditeur peut l'ouvrir.
  * `rec` : instants de début/fin de l'enregistrement OBS (pour caler Twitch et les marqueurs), absent pour une vidéo choisie à la main.
  */
@@ -183,12 +210,14 @@ function runAnalysis(video, rec = {}) {
 }
 
 async function runAnalysisNow(video, rec = {}) {
+  if (quitting) throw new Error('Sklip se ferme');
   const s = settings.get();
   const tw = rec.start ? pipeline.pickTwitchData(pipeline.readPendingTwitch(pendingDir()), rec.start, rec.stop || Date.now()) : null;
   const extras = pipeline.twitchExtras(tw, rec.start);
   const extraMoments = [...extras.moments, ...pipeline.markerMoments(rec.markers || [], rec.start)];
   const title = rec.title || pipeline.streamTitle(extras.title, rec.start ? new Date(rec.start) : new Date());
-  analysisRunning = { video, title, startedAt: Date.now(), fraction: 0 };
+  analysisRunning = { video, title, startedAt: Date.now(), fraction: 0, folder: rec.folder || null };
+  pending.write({ kind: 'video', video, rec, title, folder: rec.folder || null, at: Date.now() });
   pushAnalysisState();
   const t0 = Date.now();
   if (rec.start) {
@@ -207,6 +236,7 @@ async function runAnalysisNow(video, rec = {}) {
       segments: rec.segments || undefined,
       chat: extras.chat && extras.chat.length ? extras.chat : undefined,
       agents_dir: agentsDir || undefined,
+      folder: rec.folder || undefined,               // reprise : même dossier, ce qui est fait n'est pas refait
     });
     settings.update({ lastSessionFolder: session.folder });
     if (friendService && rec.start) friendService.requestForSession(session).catch((e) => log.warn('Amis :', e));
@@ -224,9 +254,20 @@ async function runAnalysisNow(video, rec = {}) {
     }
     return { folder: session.folder };
   } catch (e) {
-    if (rec.start) jadd('analysis', "L'analyse a échoué", { detail: String((e && e.message) || e), level: 'error' });
+    if (cancelling) {
+      // Annulée : le dossier commencé par cette analyse (sans session.json) est retiré. L'enregistrement OBS ne bouge pas.
+      const f = analysisRunning && analysisRunning.folder;
+      if (f && !rec.folder && inLibrary(f) && !fs.existsSync(path.join(f, 'session.json'))) {
+        try { fs.rmSync(f, { recursive: true, force: true }); } catch (err) { log.warn('Dossier de l’analyse annulée :', err); }
+      }
+      if (rec.start) jadd('analysis', 'Analyse annulée', {});
+      throw new Error('Analyse annulée');
+    }
+    if (rec.start && !quitting) jadd('analysis', "L'analyse a échoué", { detail: String((e && e.message) || e), level: 'error' });
     throw e;
   } finally {
+    if (!quitting) pending.clear();
+    cancelling = false;
     analysisRunning = null;
     pushAnalysisState();
   }
@@ -265,13 +306,15 @@ function reanalyze(folder) {
 }
 
 async function reanalyzeNow(folder) {
+  if (quitting) throw new Error('Sklip se ferme');
   const old = loadSession(folder);
   if (!old || !old.video || !fs.existsSync(old.video)) throw new Error("La vidéo de ce live est introuvable (déplacée ou supprimée ?).");
   const s = settings.get();
   const LIVE_TYPES = ['raid', 'chat_spike', 'viewer_clip', 'viewer_peak', 'marker'];
   const extraMoments = (old.moments || []).filter((m) => LIVE_TYPES.includes(m.type))
     .map((m) => { const { boost, ...meta } = m.meta || {}; return { type: m.type, t: m.t, meta }; });
-  analysisRunning = { video: old.video, title: old.title, startedAt: Date.now(), fraction: 0 };
+  analysisRunning = { video: old.video, title: old.title, startedAt: Date.now(), fraction: 0, folder };
+  pending.write({ kind: 'again', folder, title: old.title, video: old.video, at: Date.now() });
   pushAnalysisState();
   try {
     const keep = path.join(folder, '.sklip', 'avant-reanalyse');
@@ -293,7 +336,12 @@ async function reanalyzeNow(folder) {
     log.info(`Réanalyse terminée : ${session.moments.length} moments → ${folder}`);
     send('analysis:done', { folder, title: session.title, stats: session.stats });
     return { folder };
+  } catch (e) {
+    if (cancelling) throw new Error('Analyse annulée');
+    throw e;
   } finally {
+    if (!quitting) pending.clear();
+    cancelling = false;
     analysisRunning = null;
     pushAnalysisState();
   }
@@ -305,7 +353,7 @@ async function reanalyzeNow(folder) {
  */
 function analysisState() {
   const queue = analysisQueue.titles();
-  if (!analysisRunning) return { running: false, queue };
+  if (!analysisRunning) return { running: false, queue, interrupted };
   const p = analysisPause.state();
   const paused = p.paused ? Date.now() - p.pausedAt : 0;
   return { running: true, ...analysisRunning, startedAt: analysisRunning.startedAt + p.pausedTotal + paused,
@@ -604,6 +652,8 @@ app.whenReady().then(() => {
   cleanupCaptures();
   startFriends();
   log.info(`Démarrage de Sklip ${app.getVersion()}`);
+  interrupted = pending.read();
+  if (interrupted) log.info(`Analyse interrompue trouvée : ${interrupted.title || interrupted.video}`);
   process.on('uncaughtException', (e) => log.error('Erreur non gérée :', e));
   process.on('unhandledRejection', (e) => log.error('Promesse rejetée :', e));
 
@@ -747,6 +797,36 @@ app.whenReady().then(() => {
     return reanalyze(folder);
   });
   ipcMain.handle('analysis:status', () => analysisState());
+  // Bouton « Annuler » : arrête le moteur (et FFmpeg) ; les analyses en attente continuent.
+  ipcMain.handle('analysis:cancel', () => {
+    const pid = analysisPause.pid;
+    if (!analysisRunning || !pid) return false;
+    cancelling = true;
+    killTree(pid);
+    return true;
+  });
+  // Analyse interrompue (Sklip fermé ou planté) : la reprendre là où elle en était, ou l'abandonner.
+  ipcMain.handle('analysis:resume', () => {
+    const p = interrupted;
+    interrupted = null;
+    pushAnalysisState();
+    if (!p) return null;
+    if (p.kind === 'again' && p.folder) return reanalyze(p.folder);
+    if (p.video && fs.existsSync(p.video)) return runAnalysis(p.video, { ...(p.rec || {}), folder: p.folder || undefined });
+    throw new Error('La vidéo de cette analyse est introuvable (déplacée ou supprimée ?).');
+  });
+  ipcMain.handle('analysis:dropInterrupted', () => {
+    const p = interrupted;
+    interrupted = null;
+    pending.clear();
+    // Abandon : le dossier commencé (sans session.json) est retiré ; une réanalyse garde son live intact.
+    if (p && p.kind === 'video' && p.folder && inLibrary(p.folder) && !fs.existsSync(path.join(p.folder, 'session.json'))) {
+      try { fs.rmSync(p.folder, { recursive: true, force: true }); } catch (e) { log.warn('Analyse abandonnée :', e); }
+    }
+    pushAnalysisState();
+    return true;
+  });
+  ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('project:save', (_e, folder, theme, project) => {
     if (!folder || !fs.existsSync(path.join(folder, 'session.json')) || !/^[\w-]+$/.test(theme)) return false;
     fs.writeFileSync(path.join(folder, `montage-${theme}.json`), JSON.stringify(project));
@@ -908,16 +988,9 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   if (markerService) markerService.stop(globalShortcut);
+  // Analyse en cours : le moteur est arrêté (avant : il continuait caché) ; elle sera proposée à la reprise.
+  if (analysisRunning && analysisPause.pid) { quitting = true; killTree(analysisPause.pid); }
   if (engineWorker) engineWorker.close();
-  // Sklip fermé avec une analyse en pause : on la dégèle (sinon le moteur resterait gelé en arrière-plan).
-  const frozen = analysisPause.state().paused && analysisPause.pid;
-  if (frozen) {
-    try {
-      const { cmd, args, cwd } = engineCommand(engineLocation());
-      require('node:child_process').spawnSync(cmd, [...args, 'pause'], { cwd, input: JSON.stringify({ pid: frozen, paused: false }),
-        windowsHide: true, timeout: 10000 });
-    } catch { /* tant pis */ }
-  }
   stopAudioCapture();   // Sklip fermé pendant un live : la capture s'arrête proprement
 });
 

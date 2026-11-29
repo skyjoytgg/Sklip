@@ -494,3 +494,15 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* Onglet Clips : miniature et description de la vidéo YouTube */
 .cc-yt { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
 .cc-yt img { width: 128px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); cursor: grab; }
+/* Accueil : version de Sklip installée, à côté de « Salut » (Sky, 29/11) */
+.version-tag { margin-left: 12px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: middle;
+  color: var(--soft); background: var(--panel-2); border: 1px solid rgba(145, 70, 255, .35); }
+/* Accueil : analyse interrompue (Sklip fermé pendant l'analyse) → Reprendre / Abandonner */
+.card.interrupted { border-color: rgba(255, 170, 60, .55); }
+/* Confidentialité : sous le bloc Twitch (tuto et Réglages) */
+.privacy { margin-top: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 13px; }
+.privacy summary { cursor: pointer; font-weight: 600; color: var(--soft); }
+.privacy p { margin: 8px 0; line-height: 1.45; }
+.privacy-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.privacy ul { margin: 4px 0 0; padding-left: 18px; color: var(--soft); }
+@media (max-width: 700px) { .privacy-cols { grid-template-columns: 1fr; } }

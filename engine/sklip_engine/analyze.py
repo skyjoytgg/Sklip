@@ -152,11 +152,14 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
                    hud: Hud | None = None, capture: dict | None = None, partial_scans: list[str] | None = None,
                    record_started_at: float | None = None, segments: list[dict] | None = None, progress=None,
                    chat: list[dict] | None = None, agents_dir: str | None = None,
-                   known_tracks: dict | None = None) -> dict:
-    """Analyse `video` et prépare le dossier du stream. Renvoie la session (aussi écrite dans session.json)."""
+                   known_tracks: dict | None = None, on_folder=None) -> dict:
+    """Analyse `video` et prépare le dossier du stream. Renvoie la session (aussi écrite dans session.json).
+    `on_folder(chemin)` : appelé dès que le dossier est choisi (l'appli le note pour reprendre après une interruption)."""
     themes = [t for t in (themes or ["kills"]) if t in THEMES] or ["kills"]
     if folder is None:
         folder = create_stream_folder(root, title, date.fromisoformat(day) if day else None)["path"]
+    if on_folder:
+        on_folder(folder)
     cache = os.path.join(folder, ".sklip")
     os.makedirs(cache, exist_ok=True)
     _, _, duration = _probe(video)
@@ -242,13 +245,18 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
         done = Scan.concat([Scan.load(p) for p in partial_scans if os.path.exists(p)])
         step("image", "Analyse de l'image", timed=False)
         rest = scan_video(video, start=done.end, duration=max(0.0, duration - done.end), gpu=True,
-                          progress=stages.sub) if duration - done.end > 1 else None
+                          progress=stages.sub, parts_dir=os.path.join(cache, "scan-parts")) if duration - done.end > 1 else None
         scan = Scan.concat([done] + ([rest] if rest is not None else []))
         scan.save(scan_file)
+        import shutil
+        shutil.rmtree(os.path.join(cache, "scan-parts"), ignore_errors=True)
     if scan is None:
         step("image", "Analyse de l'image", timed=False)
-        scan = scan_video(video, gpu=True, progress=stages.sub)   # carte graphique si possible
+        # Carte graphique si possible ; morceaux gardés au fur et à mesure (reprise après une interruption).
+        scan = scan_video(video, gpu=True, progress=stages.sub, parts_dir=os.path.join(cache, "scan-parts"))
         scan.save(scan_file)
+        import shutil
+        shutil.rmtree(os.path.join(cache, "scan-parts"), ignore_errors=True)   # scan.npz complet : plus utiles
     # Les kills (relecture fine, menu d'achat, couteau) et le pseudo du streamer : en parallèle de la suite.
     kills_job = pool.submit(_kill_events, video, scan, cache)
 
