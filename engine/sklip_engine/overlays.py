@@ -159,6 +159,15 @@ def ass_filter(ass_file: str) -> str:
 _model = None
 
 
+def _whisper(model_size: str):
+    """Modèle Whisper sur le PROCESSEUR. Avant : device="auto" → la carte NVIDIA dès qu'il y en a une. Mais Sklip
+    n'embarque pas les bibliothèques CUDA (cuBLAS, cuDNN) : chez un pote avec une RTX 5070 Ti, les analyses ne
+    finissaient jamais (rapport du 30/11). Le processeur suffit (≈ 20–30 min pour 1 h de live).
+    SKLIP_WHISPER_DEVICE=cuda pour essayer la carte graphique quand CUDA est installé à part."""
+    from faster_whisper import WhisperModel
+    return WhisperModel(model_size, device=os.environ.get("SKLIP_WHISPER_DEVICE", "cpu"), compute_type="int8")
+
+
 def transcribe(audio_path: str, start: float, end: float, language: str = "fr", model_size: str = "small",
                vad: bool = True) -> list[Word]:
     """Mots prononcés entre `start` et `end` (temps relatifs au clip). Utilise faster-whisper.
@@ -171,7 +180,7 @@ def transcribe(audio_path: str, start: float, end: float, language: str = "fr", 
     import numpy as np
     from .audio_sync import load_audio
     if _model is None:
-        _model = WhisperModel(model_size, device="auto", compute_type="int8")
+        _model = _whisper(model_size)
     audio = load_audio(audio_path, rate=16000, start=start, duration=end - start).astype(np.float32)
     return transcribe_audio(audio, language, model_size, vad)
 
@@ -183,7 +192,7 @@ def transcribe_audio(audio, language: str = "fr", model_size: str = "small", vad
     global _model
     from faster_whisper import WhisperModel
     if _model is None:
-        _model = WhisperModel(model_size, device="auto", compute_type="int8")
+        _model = _whisper(model_size)
     extra = {"clip_timestamps": clips, "condition_on_previous_text": False} if clips else {}
     segments, _ = _model.transcribe(audio, language=language, word_timestamps=True, vad_filter=vad, **extra)
     return merge_punctuation([Word(w.start, w.end, w.word.strip()) for s in segments for w in (s.words or [])

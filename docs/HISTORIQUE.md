@@ -996,3 +996,10 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
    `<bibliothèque>\Rapports\<date>_<pseudo>_v<version>.txt`, notifie, et l'efface du serveur. Sans Twitch ou sans
    internet : le fichier est créé sur le Bureau comme avant. Destinataire : `bugReportsTo` dans app/config.json.
    Pour corriger : Sky dit « regarde les rapports », Claude lit ce dossier.
+9. **Rapport d'un pote (RTX 5070 Ti, Ultra 7 265KF)** : aucune analyse jamais terminée depuis le 29/11 (« Moteur :
+   analyze » sans « terminé », relancée 4 fois, 30 min à 2 h 20 chaque fois, pas d'erreur). Seule différence avec le
+   PC de Sky : une carte NVIDIA. Whisper était en device="auto" → CUDA, alors que Sklip n'embarque ni cuBLAS ni cuDNN.
+   Whisper forcé sur le processeur (SKLIP_WHISPER_DEVICE=cuda pour essayer la carte). Hypothèse non confirmée :
+   chaque étape de l'analyse (et les pauses pendant l'enregistrement) est maintenant écrite dans le journal, le
+   prochain rapport dira où ça bloque. (« Une analyse est déjà en cours » à la fin du live : déjà réglé par la file
+   d'attente depuis la v0.1.15 ; il était en v0.1.14.)

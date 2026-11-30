@@ -56,7 +56,11 @@ const analysisPause = createPauser({
     pushAnalysisState();
   },
 });
-function setAnalysisPaused(paused) { analysisPause.want(paused); pushAnalysisState(); }
+function setAnalysisPaused(paused) {
+  if (!!analysisPause.wanted !== !!paused) log.info(paused ? 'Analyse : en pause (enregistrement OBS en cours)' : 'Analyse : reprise');
+  analysisPause.want(paused);
+  pushAnalysisState();
+}
 let markerService = null;
 let audioCapture = null;
 let liveAnalyzer = null;   // mode « pendant le stream »   // { folder, done: Promise<info> } pendant un enregistrement OBS
@@ -160,6 +164,7 @@ const lightEngine = () => engineWorker || (engineWorker = createWorker(engineLoc
 async function engine(command, params = {}) {
   log.info(`Moteur : ${command}`);
   const t0 = Date.now();
+  let lastStage = '';
   try {
     if (LIGHT_COMMANDS.has(command)) {
       const r = await lightEngine().run(command, params, (p) => send('engine:progress', { command, ...p }));
@@ -172,6 +177,13 @@ async function engine(command, params = {}) {
         return;
       }
       if (command === 'analyze' && analysisRunning) Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
+      // Chaque nouvelle étape de l'analyse dans le journal (rapport du 30/11 : une analyse jamais finie chez un pote,
+      // sans savoir à quelle étape elle bloquait).
+      const stage = String(p.message || '').replace(/\s*[\d.,]+\s*%.*$/, '').replace(/\s*\(.*\)$/, '').slice(0, 80);
+      if (command === 'analyze' && stage && stage !== lastStage) {
+        lastStage = stage;
+        log.info(`Analyse : ${stage} (${Math.round((p.fraction || 0) * 100)} %, ${Math.round((Date.now() - t0) / 1000)} s)`);
+      }
       send('engine:progress', { command, ...p });
     }, command === 'analyze' ? (pid) => analysisPause.attach(pid) : undefined);
     if (command === 'analyze') analysisPause.detach();
