@@ -89,6 +89,8 @@ def select_clips(moments: list[Moment], theme: str | list[str], target: float = 
             c.start = max(0.0, c.end - new_d)
             c.end = c.start + new_d
 
+    if spec.get("all"):            # « Tous les clips du live » : tout, dans l'ordre du live
+        return add_ranked(sorted(clips, key=lambda c: c.start), ranked)
     chosen: list[Clip] = []
     total = 0.0
     if spec.get("spread"):
@@ -112,7 +114,7 @@ def select_clips(moments: list[Moment], theme: str | list[str], target: float = 
 # ---------- Fins de partie classée (Sky 26/11) ----------
 # À chaque partie classée (écran du rang lu), deux clips courts ajoutés en plus de la durée visée, à leur place
 # dans l'ordre du live : « win » / « loose » (l'écran VICTOIRE / DÉFAITE, 2 s) puis « rr+16 » (les points, ~5 s).
-RANKED_THEMES = ("kills", "bestof")
+RANKED_THEMES = ("kills", "bestof", "tous")
 RESULT_WINDOW = (0.2, 1.8)     # s avant / après le début de l'écran VICTOIRE / DÉFAITE : 2 s (Sky : « 6 s → 2 s »)
 RR_WINDOW = (1.5, 3.5)         # s avant / après la lecture des points (l'écran reste 1 à 3 s)
 RESULT_BEFORE_RR = 180.0       # s : l'écran du rang arrive dans les 3 min après la fin de partie

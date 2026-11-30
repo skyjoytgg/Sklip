@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -317,6 +318,21 @@ def _serve_one(rid, command, params):
         emit("error", message=str(e), detail=traceback.format_exc())
 
 
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def clean_text(x):
+    """Enlève les moitiés d'emoji (un « \\udc8f » tout seul) : un message du chat coupé au milieu d'un emoji faisait
+    échouer l'analyse à l'écriture (« surrogates not allowed », chez une pote de Sky le 30/11)."""
+    if isinstance(x, str):
+        return _LONE_SURROGATE.sub("", x)
+    if isinstance(x, list):
+        return [clean_text(v) for v in x]
+    if isinstance(x, dict):
+        return {clean_text(k): clean_text(v) for k, v in x.items()}
+    return x
+
+
 def serve(stream=None) -> int:
     """Moteur qui reste ouvert (optimisation du 29/11) : une demande JSON par ligne {id, command, params}.
     Évite ~1 s de démarrage par commande et garde en mémoire ce qui est long à charger (Whisper pour les
@@ -331,7 +347,7 @@ def serve(stream=None) -> int:
             req = json.loads(line)
         except ValueError:
             continue
-        t = threading.Thread(target=_serve_one, args=(req.get("id"), req.get("command"), req.get("params")),
+        t = threading.Thread(target=_serve_one, args=(req.get("id"), req.get("command"), clean_text(req.get("params"))),
                              daemon=True)
         t.start()
         threads.append(t)
@@ -350,7 +366,7 @@ def main(argv=None) -> int:
     try:
         raw = sys.stdin.read() if not sys.stdin.isatty() else ""
         raw = raw.lstrip("﻿")    # PowerShell ajoute parfois un BOM en tête
-        params = json.loads(raw) if raw.strip() else {}
+        params = clean_text(json.loads(raw)) if raw.strip() else {}
         emit("result", data=COMMANDS[argv[0]](params))
         return 0
     except Exception as e:  # remonté proprement à l'interface

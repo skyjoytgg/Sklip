@@ -979,3 +979,12 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
 5. **« 📂 Ouvrir le dossier des clips »** dans l'onglet Clips (Sky : « ma pote a exporté mais ne trouve pas son
    clip ») : ouvre l'Explorateur sur la dernière vidéo exportée (sélectionnée), sinon sur Sklip\Streams ; le chemin
    ouvert est affiché, avec « chaque live a son dossier, les vidéos sont dans montages ».
+6. **Thème « Tous les clips du live »** (Sky : « un thème où il y a un montage avec tous les clips du live ») :
+   chaque moment repéré, tous thèmes confondus (kills, drôle, communauté, réactions des mates…), dans l'ordre du
+   live, sans limite de durée (« auto »), avec les fins de partie classée. Toujours proposé dans le menu « Thème »
+   de l'éditeur, même pour un live déjà analysé (créé à la demande, sans réanalyse), et cochable dans les réglages.
+   Sur le live du 29/11 : 84 clips, ~31 min.
+7. **Analyse échouée chez une pote** : « 'utf-8' codec can't encode character '\udc8f' … surrogates not allowed ».
+   Un texte envoyé au moteur (message du chat, titre…) contenait une moitié d'emoji ; l'écriture de session.json
+   plantait. Les moitiés d'emoji sont maintenant retirées à l'envoi (appli) et à la réception (moteur). Message
+   reproduit à l'identique avant correction ; tests ajoutés des deux côtés.

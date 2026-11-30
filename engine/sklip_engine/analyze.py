@@ -595,7 +595,8 @@ def retarget(folder: str, theme: str, target: float, progress=None) -> dict:
     if theme not in session.get("themes", []):          # ex. vidéo YouTube demandée sur un live déjà analysé
         session["themes"] = [*session.get("themes", []), theme]
     session["targets"] = {**(session.get("targets") or {}), theme: float(target)}
-    session["target"] = max(v for k, v in session["targets"].items() if not THEMES.get(k, {}).get("long"))
+    session["target"] = max(v for k, v in session["targets"].items()
+                            if not THEMES.get(k, {}).get("long") and not THEMES.get(k, {}).get("all"))
     with open(os.path.join(folder, "session.json"), "w", encoding="utf-8") as f:
         json.dump(session, f, ensure_ascii=False, indent=1)
     report(1.0, "Terminé")

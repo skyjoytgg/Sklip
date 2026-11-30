@@ -121,6 +121,9 @@ const LONG_THEMES = ['youtube', 'youtube_partie'];
 const YT_CARD = 1.2;              // comme le moteur (youtube.CARD_DUR)
 const YT_OUTRO = 15;              // youtube.OUTRO_DUR
 const isLongTheme = (theme) => LONG_THEMES.includes(theme);
+// « Tous les clips du live » (Sky 30/11) : pas de durée à choisir, tout ce que Sklip a repéré.
+const ALL_THEME = 'tous';
+const isAutoLength = (theme) => isLongTheme(theme) || theme === ALL_THEME;
 const TALK_TYPES = ['laugh', 'scream', 'chat_spike', 'raid', 'viewer_peak', 'viewer_clip', 'marker'];
 
 function asYoutube(p, theme = 'youtube') {
@@ -487,6 +490,7 @@ function suggestPost(p, { streamTitle = '', theme = 'kills', channel = '' } = {}
     title = has('ace') ? 'La partie où je mets un ACE 🔥'
       : v ? `La partie la plus folle de mon live${v.meta?.score ? ` (${v.meta.score})` : ''} 🔥` : 'La partie la plus folle de mon live 🔥';
   }
+  else if (theme === 'tous') title = has('ace') ? 'Tous les moments du live (avec un ACE) 🔥' : 'Tous les moments du live 🔥';
   else if (theme === 'bestof') title = has('ace') ? 'Le best-of du live (avec un ACE) 🔥' : 'Le best-of du live 🔥';
   else if (all.some((m) => m.meta?.knives?.length)) title = 'Kill au couteau 🔪';
   else if (has('ace')) title = 'ACE 🔥';
@@ -971,7 +975,7 @@ module.exports = {
   TRACKS, TRACK_LABELS, DEFAULT_VOLUMES, LAYOUTS, MIN_CLIP,
   clipCam, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
-  LONG_THEMES, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
+  LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
   REACTION_MODES, PIP_POSITIONS, CUT_DURATIONS, attachReactions, setFriend, friendAt,
   chatNear, gameChatNear, gameChatFromSession, carryChoices, GAME_CHAT_COLORS, chatReadTime, isChatShown, toggleChat, moveChat, chatAt, chatPlacement, chatWidth,

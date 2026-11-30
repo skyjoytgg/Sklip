@@ -884,9 +884,9 @@ app.whenReady().then(() => {
     return file;
   });
   ipcMain.handle('session:editor', async (_e, folder, theme) => {
-    // Vidéo YouTube demandée sur un live analysé avant qu'elle existe : Sklip choisit ses clips (sans réanalyse).
+    // Vidéo YouTube ou « Tous les clips » demandés sur un live analysé avant qu'ils existent : Sklip choisit ses clips (sans réanalyse).
     const f = folder || settings.get().lastSessionFolder;
-    if (['youtube', 'youtube_partie'].includes(theme) && f && fs.existsSync(path.join(f, 'session.json')) && !(loadSession(f).clips || {})[theme]) {
+    if (['youtube', 'youtube_partie', 'tous'].includes(theme) && f && fs.existsSync(path.join(f, 'session.json')) && !(loadSession(f).clips || {})[theme]) {
       try { await engine('retarget', { folder: f, theme, target: 600 }); } catch (e) { log.warn('Vidéo YouTube :', e); }
     }
     return editorFor(folder, theme);

@@ -14,6 +14,13 @@ function utf8Reader() {
   return (chunk) => (typeof chunk === 'string' ? chunk : dec.write(chunk));
 }
 
+/**
+ * Demande envoyée au moteur, sans moitié d'emoji : un message du chat coupé au milieu d'un emoji (« \udc8f » tout
+ * seul) faisait échouer l'analyse (« surrogates not allowed », chez une pote de Sky le 30/11).
+ */
+const LONE_SURROGATE = /\p{Cs}/gu;
+const toEngine = (value) => JSON.stringify(value, (_k, v) => (typeof v === 'string' ? v.replace(LONE_SURROGATE, '') : v));
+
 function engineCommand({ packaged, resourcesPath, devEngineDir }) {
   if (packaged) {
     return { cmd: path.join(resourcesPath, 'engine', 'sklip-engine.exe'), args: [], cwd: undefined };
@@ -68,7 +75,7 @@ function runEngine(location, command, params = {}, onProgress, onSpawn) {
       else if (code !== 0 || result === null) reject(new Error(`Moteur Sklip : échec (${code}) ${stderr.slice(-500)}`));
       else resolve(result);
     });
-    child.stdin.end(JSON.stringify(params));
+    child.stdin.end(toEngine(params));
   });
 }
 
@@ -128,7 +135,7 @@ function createWorker(location, { spawnFn = spawn, log = () => {}, idleMs = 5 * 
       const id = nextId++;
       return new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject, onProgress, child });
-        try { child.stdin.write(JSON.stringify({ id, command, params }) + '\n'); } catch (e) { pending.delete(id); reject(e); }
+        try { child.stdin.write(toEngine({ id, command, params }) + '\n'); } catch (e) { pending.delete(id); reject(e); }
       });
     },
     close() { clearTimeout(idle); if (child) { try { child.stdin.end(); } catch { /* déjà fermé */ } child = null; } },
@@ -138,4 +145,4 @@ function createWorker(location, { spawnFn = spawn, log = () => {}, idleMs = 5 * 
 }
 
 module.exports = {
-  utf8Reader, runEngine, engineCommand, createWorker };
+  utf8Reader, toEngine, runEngine, engineCommand, createWorker };

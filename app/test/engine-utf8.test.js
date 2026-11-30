@@ -31,3 +31,10 @@ test('moteur léger : sous-titres reçus en morceaux, sans losange', async () =>
   assert.strictEqual(r.clips[1][0].text, 'Mais il est déjà là');
   w.close();
 });
+
+test("moitié d'emoji retirée avant d'aller au moteur (« surrogates not allowed »)", () => {
+  const { toEngine } = require('../src/main/engine-bridge');
+  const half = 'Gooms' + '\u{1F525}'.slice(1) + ' carry 🔥';
+  const sent = JSON.parse(toEngine({ chat: [{ text: half }] }));
+  assert.strictEqual(sent.chat[0].text, 'Gooms carry 🔥');
+});

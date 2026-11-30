@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const THEME_NAMES = { kills: 'Kills', drole: 'Drôle', communaute: 'Communauté', discussion: 'Discussion', bestof: 'Best-of', youtube: 'Vidéo YouTube', youtube_partie: 'YouTube : une partie' };
+const THEME_NAMES = { kills: 'Kills', drole: 'Drôle', communaute: 'Communauté', discussion: 'Discussion', bestof: 'Best-of', tous: 'Tous les clips', youtube: 'Vidéo YouTube', youtube_partie: 'YouTube : une partie' };
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }

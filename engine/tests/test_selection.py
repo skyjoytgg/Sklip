@@ -42,3 +42,34 @@ def test_fins_de_partie_classee_ajoutees_dans_l_ordre():
     assert seq[1][1:] == (5225.8, 5227.8) and seq[2][1:] == (5253.5, 5258.5)
     assert [c.start for c in clips] == sorted(c.start for c in clips)
     assert not any(m.type in ("rr", "victory") for c in select_clips(ms, "drole", 60) for m in c.moments)
+
+
+def test_tous_les_clips_du_live(tmp_path):
+    """Thème « Tous les clips du live » (Sky 30/11) : chaque moment, tous thèmes, dans l'ordre, sans limite."""
+    import json
+    from sklip_engine.analyze import retarget
+    from sklip_engine.moments import THEMES
+    for t in ("ace", "laugh", "raid", "clutch_mate", "marker", "chat_spike"):
+        assert t in THEMES["tous"]["types"]
+    kinds = ["kill", "laugh", "raid", "clutch_mate", "funny_death", "marker"]
+    moments = [{"type": kinds[i % len(kinds)], "t": 100.0 + 90 * i, "score": 40, "meta": {}} for i in range(30)]
+    session = {"video": str(tmp_path / "absente.mkv"), "duration": 3000.0, "moments": moments,
+               "clips": {"kills": []}, "targets": {"kills": 60.0}, "target": 60.0, "speech": [], "segments": []}
+    (tmp_path / ".sklip").mkdir()
+    (tmp_path / "session.json").write_text(json.dumps(session), encoding="utf-8")
+    s = retarget(str(tmp_path), "tous", 60)
+    clips = s["clips"]["tous"]
+    assert len(clips) == 30                                    # un clip par moment, aucun écarté
+    assert [c["start"] for c in clips] == sorted(c["start"] for c in clips)
+    assert sum(c["end"] - c["start"] for c in clips) > 300     # bien au-delà de la durée visée
+    assert "tous" in s["themes"] and s["target"] == 60.0       # la durée des autres thèmes ne bouge pas
+
+
+def test_moitie_d_emoji_retiree_des_parametres(tmp_path):
+    """Un message du chat coupé au milieu d'un emoji faisait échouer l'analyse (« surrogates not allowed »)."""
+    import json
+    from sklip_engine.__main__ import clean_text
+    params = clean_text(json.loads(r'{"chat": [{"text": "Gooms\udc8f carry \ud83d\udd25"}]}'))
+    assert params["chat"][0]["text"] == "Gooms carry 🔥"
+    with open(tmp_path / "s.json", "w", encoding="utf-8") as f:
+        json.dump(params, f, ensure_ascii=False)              # plus d'erreur à l'écriture

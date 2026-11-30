@@ -409,3 +409,13 @@ test('réplique d\'un coéquipier : time code réglé à la main, au dixième', 
   assert.equal(m.fmtClock(3.44), '0:03.4');
   assert.equal(m.fmtClock(65.2), '1:05.2');
 });
+
+test('« Tous les clips du live » : durée auto, titre proposé', () => {
+  const M = require('../src/renderer/editor-model');
+  assert.strictEqual(M.isAutoLength('tous'), true);
+  assert.strictEqual(M.isAutoLength('youtube'), true);
+  assert.strictEqual(M.isAutoLength('kills'), false);
+  assert.strictEqual(M.isLongTheme('tous'), false);          // pas traité comme une vidéo YouTube
+  const p = { clips: [{ start: 0, end: 10, moments: [{ type: 'ace', t: 5, meta: {} }] }], fmt: '9x16' };
+  assert.match(M.suggestPost(p, { theme: 'tous' }).title, /Tous les moments du live/);
+});

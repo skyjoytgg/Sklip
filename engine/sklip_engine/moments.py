@@ -71,6 +71,10 @@ THEMES: dict[str, dict] = {
 THEMES["youtube"] = {"label": "Vidéo YouTube (8–15 min)", "long": True, "types": THEMES["bestof"]["types"]}
 THEMES["youtube_partie"] = {"label": "Vidéo YouTube : une partie", "long": True,
                             "types": THEMES["bestof"]["types"]}
+# Tous les clips du live (Sky 30/11) : chaque moment repéré, tous thèmes confondus, dans l'ordre du live, sans
+# limite de durée (« auto » : la durée visée ne compte pas). Proposé dans l'éditeur pour chaque live.
+THEMES["tous"] = {"label": "Tous les clips du live", "all": True,
+                  "types": sorted({t for k, th in THEMES.items() if not th.get("long") for t in th["types"]})}
 
 BESTOF_MIN_DURATION = 45 * 60    # le best-of est ajouté aux lives d'au moins 45 min…
 BESTOF_MIN_MOMENTS = 10          # … qui ont au moins 10 moments

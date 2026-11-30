@@ -900,13 +900,14 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
             <div className="note row nowrap">Thème :
               {onTheme ? (
                 <select value={session.theme} onChange={(e) => onTheme(e.target.value)} style={{ padding: '2px 6px' }}
-                  title="La vidéo YouTube (8–15 min) est toujours proposée, même si ce live a été analysé avant">
-                  {[...new Set([...(session.themes || [session.theme]), ...M.LONG_THEMES])]
+                  title="« Tous les clips du live » et la vidéo YouTube (8–15 min) sont toujours proposés, même si ce live a été analysé avant">
+                  {[...new Set([...(session.themes || [session.theme]), M.ALL_THEME, ...M.LONG_THEMES])]
                     .map((t) => <option key={t} value={t}>{THEME_LABELS[t] || t}</option>)}</select>
               ) : ` ${THEME_LABELS[session.theme] || session.theme}`}
               <span data-tour="duree">· Durée :</span>
-              {M.isLongTheme(session.theme) ? <span style={{ whiteSpace: 'nowrap' }}
-                title={session.theme === 'youtube_partie' ? 'La meilleure partie du live, round par round, sans les temps morts (15 min au plus)'
+              {M.isAutoLength(session.theme) ? <span style={{ whiteSpace: 'nowrap' }}
+                title={session.theme === M.ALL_THEME ? 'Tout ce que Sklip a repéré dans le live, dans l’ordre, sans limite de durée'
+                  : session.theme === 'youtube_partie' ? 'La meilleure partie du live, round par round, sans les temps morts (15 min au plus)'
                   : '8 à 15 min : Sklip prend tout ce qui est bien dans le live'}>
                 {' '}{durationLabel(Math.round(M.exportDuration(project)))} (auto)</span> : onRetarget ? (
                 <select value={session.target} disabled={retargeting} title="Sklip refait le montage de ce thème à cette durée"
