@@ -537,3 +537,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 .fxpanel .voicetimes { display: flex; flex-direction: row; align-items: center; gap: 6px; }
 .fx-auto summary { cursor: pointer; font-size: 12px; color: var(--soft); margin-top: 4px; }
 .fx-auto .check { display: block; font-size: 12px; margin: 4px 0; }
+
+/* Rapport de bug envoyé à Sky (30/11) */
+.bug-form { display: flex; flex-direction: column; gap: 6px; max-width: 560px; }
+.bug-form textarea { width: 100%; resize: vertical; font: inherit; }
+.bug-ok { color: #4ade80; }
+.bug-fail { color: #fbbf24; }
+.jr-bug { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }

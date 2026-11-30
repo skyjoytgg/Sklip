@@ -988,3 +988,11 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
    Un texte envoyé au moteur (message du chat, titre…) contenait une moitié d'emoji ; l'écriture de session.json
    plantait. Les moitiés d'emoji sont maintenant retirées à l'envoi (appli) et à la réception (moteur). Message
    reproduit à l'identique avant correction ; tests ajoutés des deux côtés.
+8. **« 📨 Envoyer le rapport à Sky »** (Sky : « un bouton rapport de bug pour que tu le reçoives, analyses et corriges ») :
+   dans Réglages → « Un problème ? », sur le bandeau « L'analyse a échoué » et sous la frise du journal quand un live a
+   une erreur. Le rapport (journaux, version, PC, journal du dernier live, sans mot de passe ni jeton, + un mot
+   facultatif) part compressé par le mini-serveur Sklip, avec la connexion Twitch : message « réponse » de type « bug »
+   comme les invitations (rien à changer ni redéployer sur le serveur). Le Sklip de Sky le range dans
+   `<bibliothèque>\Rapports\<date>_<pseudo>_v<version>.txt`, notifie, et l'efface du serveur. Sans Twitch ou sans
+   internet : le fichier est créé sur le Bureau comme avant. Destinataire : `bugReportsTo` dans app/config.json.
+   Pour corriger : Sky dit « regarde les rapports », Claude lit ce dossier.

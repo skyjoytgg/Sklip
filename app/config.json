@@ -1,4 +1,5 @@
 {
   "twitchClientId": "88d0w53zc9hsemjvt486ekjgmkep9k",
-  "relayUrl": "https://sklip-relay.sklip-relay.workers.dev"
+  "relayUrl": "https://sklip-relay.sklip-relay.workers.dev",
+  "bugReportsTo": "skyjoy__"
 }

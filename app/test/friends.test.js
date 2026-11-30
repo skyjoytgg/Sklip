@@ -338,3 +338,28 @@ test('un pote retiré puis remis est prévenu à nouveau ; les Sklip d\u2019avan
   assert.strictEqual(m.kind, 'reply');                      // le serveur ne connaît que demandes et réponses
   assert.deepStrictEqual(JSON.parse(m.body), { id: 'inv-sky-kamel', type: 'invite' });
 });
+
+test('rapport de bug : envoyé par une pote, reçu chez Sky (même sans être amis), effacé du serveur', async () => {
+  const { store, mk, fetchImpl } = await setup();
+  const { RelayBox } = require('../src/main/relay');
+  const sky = mk('sky', { friends: [] });
+  const report = path.join(sky.dataDir, 'rapport.txt');
+  const text = 'Rapport de bug Sklip\n' + 'x'.repeat(3_000_000) + "\nutf-8 codec can't encode 🔥 é";
+  fs.writeFileSync(report, text);
+  const box = new RelayBox({ url: 'https://relay.test', getToken: async () => 'tok-goomsii', fetchImpl, retryDelays: [] });
+  await box.sendBugReport({ from: 'goomsii', to: 'sky', file: report, note: "L'analyse a échoué 😭", version: '0.1.20' });
+  assert.ok(store.messages.size === 1 && store.parts.size >= 1);
+  await sky.svc.tick();
+  const dir = path.join(sky.dataDir, 'rapports');
+  const files = fs.readdirSync(dir);
+  assert.strictEqual(files.length, 1);
+  assert.match(files[0], /_goomsii_v0\.1\.20\.txt$/);
+  const got = fs.readFileSync(path.join(dir, files[0]), 'utf8');
+  assert.ok(got.startsWith("Message de goomsii : L'analyse a échoué 😭\n\n"));
+  assert.ok(got.endsWith(text));
+  assert.deepStrictEqual(sky.events.map((e) => e.type), ['bug-report']);
+  assert.strictEqual(store.messages.size, 0);                 // plus rien sur le serveur
+  assert.strictEqual(store.parts.size, 0);
+  await sky.svc.tick();
+  assert.strictEqual(fs.readdirSync(dir).length, 1);          // pas reçu deux fois
+});

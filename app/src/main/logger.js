@@ -58,11 +58,13 @@ class Logger {
   }
 
   /** Écrit un rapport (infos du PC, réglages sans secrets, journaux récents) et renvoie son chemin. */
-  report(outDir, { version, settings } = {}) {
+  report(outDir, { version, settings, note, journal } = {}) {
     const logs = fs.readdirSync(this.dir).filter((f) => f.endsWith('.log')).sort();
     const parts = [
       `Rapport de bug Sklip — ${new Date().toLocaleString('fr-FR')}`,
       `Version : ${version || '?'} · Windows ${os.release()} · ${os.cpus()[0]?.model || '?'} · ${Math.round(os.totalmem() / 2 ** 30)} Go`,
+      ...(note ? ['', `Ce qui s'est passé : ${note}`] : []),
+      ...(journal ? ['', '=== Journal du dernier live ===', JSON.stringify(journal, null, 1).slice(0, 200000)] : []),
       '', '=== Réglages (mots de passe masqués) ===', JSON.stringify(redact(settings || {}), null, 2),
       ...logs.flatMap((f) => ['', `=== ${f} ===`, fs.readFileSync(path.join(this.dir, f), 'utf8').slice(-400000)]),
     ];

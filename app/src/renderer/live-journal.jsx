@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { Frise, CategoryFilter, clock } from './frise.jsx';
+import { BugReportButton } from './bug-report.jsx';
 import M from './timeline-model.js';
 
 export function LiveJournalCard({ onOpenLives }) {
@@ -56,6 +57,9 @@ export function LiveJournalCard({ onOpenLives }) {
             bands={M.journalBands(journal, journal.stop ? (journal.stop - journal.start) / 1000 : (now - journal.start) / 1000)}
             duration={journal.stop ? (journal.stop - journal.start) / 1000 : null}
             runningEnd={journal.stop ? null : (now - journal.start) / 1000} />
+          {events.some((e) => e.level === 'error') && (
+            <div className="jr-bug"><span className="note">Un souci pendant ce live ? Sky reçoit le rapport et corrige.</span>
+              <BugReportButton /></div>)}
         </>
       ) : (
         <div className="note">Rien pour l'instant. Au prochain enregistrement OBS, chaque étape (pistes audio, marqueurs, chat partagé, analyse) s'affichera ici en frise.</div>

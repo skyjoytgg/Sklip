@@ -14,6 +14,7 @@ import { PrecheckCard } from './precheck.jsx';
 import { RecordingCard } from './recording-card.jsx';
 import { LivesPage } from './lives.jsx';
 import { SceneTypes } from './scene-types.jsx';
+import { BugReportButton, ReceivedReports } from './bug-report.jsx';
 import { percent, remaining } from './analysis-progress.js';
 
 /** Rafraîchit l'affichage toutes les `ms` (temps restant qui défile). */
@@ -178,7 +179,8 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
             <div className="note">Ensuite : {analysis.queue.join(', ')} (analysé{analysis.queue.length > 1 ? 's' : ''} juste après, tout seul).</div>)}
         </div>
       )}
-      {error && <div className="bad" style={{ marginTop: 12 }}>L'analyse a échoué : {error}</div>}
+      {error && <div className="bad" style={{ marginTop: 12 }}>L'analyse a échoué : {error}
+        <div style={{ marginTop: 8 }}><BugReportButton defaultNote="L'analyse a échoué." /></div></div>}
       <PrecheckCard />
       <LiveJournalCard onOpenLives={() => setPage('lives')} />
     </>
@@ -305,11 +307,13 @@ function Reglages({ settings, setSettings }) {
         <div className="row">
           <button className="btn ghost sm" onClick={() => set({ firstRunDone: false, editorTourDone: false })}>Relancer le tuto</button>
           <span className="note">Réglages du début + bulles guidées dans l'éditeur.</span></div></div>
-      <div className="field"><label>Un problème ?</label>
-        <div className="row">
-          <button className="btn ghost sm" onClick={async () => setReport(await api.bugReport())}>Créer un rapport de bug</button>
+      <div className="field"><label>Un problème ?</label><div>
+        <BugReportButton />
+        <div className="row" style={{ marginTop: 6 }}>
+          <button className="link" onClick={async () => setReport(await api.bugReport())}>Créer le rapport sur le Bureau</button>
           <button className="link" onClick={() => api.openLogs()}>Ouvrir le dossier du journal</button>
-          <span className="note">{report ? `Rapport créé : ${report} — envoie ce fichier à Sky.` : 'Crée un fichier sur ton Bureau (sans mot de passe) à envoyer.'}</span></div></div>
+          {report && <span className="note">Rapport créé : {report}</span>}</div>
+        <ReceivedReports /></div></div>
       <div className="banner">Sklip ne modifie jamais OBS : ni scènes, ni sources, ni pistes, ni format d'enregistrement.</div>
       <div className="field"><label>Adresse obs-websocket</label>
         <input defaultValue={settings.obs.url} onBlur={(e) => set({ obs: { url: e.target.value } })} /></div>

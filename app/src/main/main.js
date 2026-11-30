@@ -27,6 +27,7 @@ const agentsService = () => (agents = agents || new Agents(path.join(app.getPath
 const { Markers } = require('./markers');
 const { LiveAnalyzer } = require('./live-analysis');
 const { FriendService, PRESENCE_EVERY } = require('./friends');
+const { RelayBox } = require('./relay');
 const { LiveJournal, captureEvent } = require('./live-journal');
 const lives = require('./lives');
 const { readCam, readScenes, READ_ZONES } = require('./obs-scenes');
@@ -511,16 +512,24 @@ function relayUrl() {
   try { return require('../../config.json').relayUrl || ''; } catch { return ''; }
 }
 
+/** Pseudo Twitch qui reçoit les rapports de bug (Sky), dans config.json. */
+function bugReportsTo() {
+  if (process.env.SKLIP_BUG_REPORTS_TO) return process.env.SKLIP_BUG_REPORTS_TO.toLowerCase();
+  try { return String(require('../../config.json').bugReportsTo || '').toLowerCase(); } catch { return ''; }
+}
+const reportsDir = () => path.join(libraryRoot(), 'Rapports');
+
 function startFriends() {
   friendService = new FriendService({
     getSettings: () => settings.get(), getLogin: myLogin, getToken: () => (devLogin() ? `dev:${devLogin()}` : twitch.accessToken()), relayUrl: relayUrl(),
-    engine, log, dataDir: app.getPath('userData'),
+    engine, log, dataDir: app.getPath('userData'), reportsDir,
     isRecording: () => !!(obsTimes.recordStartedAt && !obsTimes.recordStoppedAt),
     notify: (type, data) => {
       send('friends:event', { type, ...data });
       if (!Notification.isSupported()) return;
       if (type === 'reaction-request') new Notification({ title: 'Sklip : demande de réaction', body: `${data.from} voudrait ta réaction (${data.reason}). Ouvre Sklip → Réglages → Amis.` }).show();
       if (type === 'friend-invite') new Notification({ title: 'Sklip : un pote t’a ajouté', body: `${data.from} t'a ajouté dans ses amis Sklip. Ouvre Sklip → Réglages → Amis pour l'ajouter aussi ou refuser.` }).show();
+      if (type === 'bug-report') new Notification({ title: 'Sklip : rapport de bug reçu', body: `De ${data.from}. Il est dans le dossier Rapports de Sklip.` }).show();
       if (type === 'reaction-received' && data.status === 'ok') new Notification({ title: 'Sklip : réaction reçue', body: `La réaction de ${data.friend} est dans ton montage.` }).show();
     },
   });
@@ -671,6 +680,40 @@ app.whenReady().then(() => {
     shell.showItemInFolder(out);
     return out;
   });
+  // « Envoyer le rapport à Sky » (Sky 30/11) : par le mini-serveur Sklip, avec la connexion Twitch. Sans Twitch ou
+  // sans serveur : le fichier est créé sur le Bureau, comme avant, pour l'envoyer à la main.
+  ipcMain.handle('log:send', async (_e, note) => {
+    const to = bugReportsTo();
+    const me = myLogin();
+    let last = null;
+    try { const l = journal.list()[0]; last = l ? journal.get(l.id) : null; } catch { /* sans journal */ }
+    const info = { version: app.getVersion(), settings: settings.get(), note: String(note || '').slice(0, 2000), journal: last };
+    if (!to || !relayUrl() || !me) {
+      const out = log.report(app.getPath('desktop'), info);
+      shell.showItemInFolder(out);
+      return { ok: false, reason: !me ? 'twitch' : 'server', file: out };
+    }
+    const out = log.report(path.join(app.getPath('temp'), 'sklip-rapports'), info);
+    try {
+      const box = new RelayBox({ url: relayUrl(), getToken: () => (devLogin() ? `dev:${devLogin()}` : twitch.accessToken()) });
+      await box.sendBugReport({ from: me, to, file: out, note: info.note, version: info.version });
+      log.info('Rapport de bug envoyé à', to);
+      return { ok: true, to };
+    } catch (e) {
+      log.warn('Rapport de bug pas envoyé :', e.message || e);
+      const file = log.report(app.getPath('desktop'), info);
+      shell.showItemInFolder(file);
+      return { ok: false, reason: 'network', file, error: String(e.message || e) };
+    } finally { fs.rmSync(out, { force: true }); }
+  });
+  // Rapports reçus des potes (chez Sky) : dans <bibliothèque>\Rapports.
+  ipcMain.handle('log:received', () => {
+    const dir = reportsDir();
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.txt')).sort().reverse(); } catch { /* aucun */ }
+    return { dir, files, mine: !!myLogin() && myLogin() === bugReportsTo() };
+  });
+  ipcMain.handle('log:openReceived', () => { fs.mkdirSync(reportsDir(), { recursive: true }); return shell.openPath(reportsDir()); });
   ipcMain.handle('log:openFolder', () => shell.openPath(log.dir));
   ipcMain.handle('streams:list', () => listStreams());
   // Onglet « Clips » : vidéos exportées, à glisser vers TikTok Studio / YouTube Studio.

@@ -88,7 +88,7 @@ const mock = (() => {
     openVideo: async () => null,
     analyzeVideo: async () => ({ folder: 'demo' }),
     reanalyze: async () => { await new Promise((r) => setTimeout(r, 1500)); return { folder: 'demo' }; },
-    appVersion: async () => '0.1.20',
+    appVersion: async () => '0.1.21',
     // Aperçu : localStorage demoUpdate = {"status":"ready","version":"0.1.18"} pour voir le bandeau.
     updateState: async () => { try { return JSON.parse(localStorage.getItem('demoUpdate') || 'null') || { status: 'idle' }; } catch { return { status: 'idle' }; } },
     updateInstall: async () => { window.alert('Aperçu : Sklip redémarrerait sur la nouvelle version.'); return true; },
@@ -114,6 +114,9 @@ const mock = (() => {
     markerHotkeyOk: async () => true,
     onMarker: noop,
     bugReport: async () => 'Bureau/sklip-rapport.txt',
+    sendBugReport: async () => { await new Promise((r) => setTimeout(r, 600)); return { ok: true, to: 'sky' }; },
+    receivedReports: async () => ({ dir: 'C:/Users/sky/Documents/Sklip/Rapports', files: ['2026-11-30-17-49_goomsii_v0.1.19.txt'], mine: true }),
+    openReceivedReports: async () => {},
     openLogs: async () => {},
     testPc: async () => {
       // Aperçu : faux test d'un PC puissant.

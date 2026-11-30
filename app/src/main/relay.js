@@ -89,6 +89,34 @@ class RelayBox {
     await this._call('DELETE', `/v1/messages/${encodeURIComponent(inviteId(from, to))}`);
   }
 
+  /**
+   * Rapport de bug envoyé à Sky (Sky 30/11 : « un bouton rapport de bug pour que tu le reçoives »). Le fichier part
+   * compressé en morceaux, puis un message « réponse » de type « bug » (comme les invitations : rien à changer sur le
+   * serveur, et les Sklip d'avant l'ignorent). Effacé du serveur dès que Sky l'a récupéré, 7 jours au plus tard.
+   */
+  async sendBugReport({ from, to, file, note = '', version = '' }) {
+    const id = `bug-${from}-${Date.now()}`;
+    const buf = require('node:zlib').gzipSync(fs.readFileSync(file));
+    if (buf.length > PART * 16) throw new Error('Rapport trop gros');
+    let parts = 0;
+    for (let off = 0; off < buf.length; off += PART, parts++) {
+      await this._call('PUT', `/v1/files/${encodeURIComponent(id)}/${parts}?to=${encodeURIComponent(to)}`,
+        new Uint8Array(buf.subarray(off, off + PART)));
+    }
+    const short = Array.from(String(note || '')).slice(0, 1000).join('');      // pas de moitié d'emoji
+    await this._call('POST', '/v1/messages', { id, kind: 'reply', to, body: { id, type: 'bug', parts, note: short, version } });
+    return id;
+  }
+
+  /** Rapport reçu : écrit (décompressé) dans `dest`, puis effacé du serveur. */
+  async receiveBugReport(m, dest) {
+    const chunks = [];
+    for (let n = 0; n < (m.parts || 0); n++) chunks.push(Buffer.from(await this._call('GET', `/v1/files/${encodeURIComponent(m.id)}/${n}`, undefined, true)));
+    fs.writeFileSync(dest, require('node:zlib').gunzipSync(Buffer.concat(chunks)));
+    await this._call('DELETE', `/v1/files/${encodeURIComponent(m.id)}`);
+    await this._call('DELETE', `/v1/messages/${encodeURIComponent(m.id)}`);
+  }
+
   /** Une fois la réaction récupérée : tout est effacé du serveur. */
   async cleanup(id) {
     await this._call('DELETE', `/v1/messages/req-${encodeURIComponent(id)}`);

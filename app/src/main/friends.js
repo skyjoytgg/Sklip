@@ -124,9 +124,9 @@ const EXPIRE_MS = 7 * 24 * 3600 * 1000;    // comme le ménage du serveur
 
 class FriendService {
   constructor({ getSettings, getLogin, getToken, relayUrl, fetchImpl, engine, dataDir, log,
-    notify = () => {}, isRecording = () => false, now = Date.now, retryDelays }) {
+    notify = () => {}, isRecording = () => false, now = Date.now, retryDelays, reportsDir = () => path.join(dataDir, 'rapports') }) {
     Object.assign(this, { getSettings, getLogin, getToken, relayUrl, fetchImpl, engine, dataDir, log, notify, isRecording, now,
-      retryDelays });
+      retryDelays, reportsDir });
     this.stateFile = path.join(dataDir, 'friends-state.json');
     this.recordingsFile = path.join(dataDir, 'recordings.json');
     this.presenceFile = path.join(dataDir, 'presence.json');
@@ -312,6 +312,23 @@ class FriendService {
     if (changed) this.saveState(st);
   }
 
+  /** Rapports de bug des potes (reçus par Sky) : rangés dans le dossier « Rapports », puis effacés du serveur. */
+  async _receiveBugReports(box, reports) {
+    for (const m of reports) {
+      try {
+        const dir = this.reportsDir();
+        fs.mkdirSync(dir, { recursive: true });
+        const day = new Date(m.sentAt || this.now()).toISOString().slice(0, 16).replace(/[:T]/g, '-');
+        const file = path.join(dir, `${day}_${login(m.from)}${m.version ? `_v${String(m.version).replace(/[^\w.]/g, '')}` : ''}.txt`);
+        await box.receiveBugReport(m, file);
+        if (m.note) fs.writeFileSync(file, `Message de ${m.from} : ${m.note}\n\n${fs.readFileSync(file, 'utf8')}`);
+        this.notify('bug-report', { from: m.from, file });
+      } catch (e) {
+        this.log.warn('Rapport de bug pas récupéré :', e.message || e);   // on réessaiera à la prochaine minute
+      }
+    }
+  }
+
   /** « X m'a ajouté » : si X est déjà dans mes amis, c'est réciproque ; sinon je le vois et je choisis. */
   async _receiveInvites(box, invites) {
     const mine = new Set(this.friends().map((f) => login(f.login)));
@@ -416,7 +433,9 @@ class FriendService {
       this.lastError = null;
       const isInvite = (m) => m.kind === 'reply' && m.type === 'invite';
       await this._receiveInvites(box, all.filter(isInvite));
-      const inbox = all.filter((m) => !isInvite(m));
+      const isBug = (m) => m.kind === 'reply' && m.type === 'bug';
+      await this._receiveBugReports(box, all.filter(isBug));
+      const inbox = all.filter((m) => !isInvite(m) && !isBug(m));
       const friends = new Map(this.friends().map((f) => [login(f.login), f]));
       // 1. Demandes de mes potes.
       for (const req of inbox.filter((m) => m.kind === 'request')) {
