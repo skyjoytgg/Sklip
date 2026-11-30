@@ -54,7 +54,7 @@ def cmd_render(p):
                           c.get("moments", []), c.get("words"), c.get("friend"),
                           Rect(*(float(c["cam"][k]) for k in "xywh")) if c.get("cam") else None,
                           (float(c["focus"]["x"]), float(c["focus"]["y"])) if c.get("focus") else None,
-                          c.get("stickers") or [], c.get("fade"), c.get("part"))
+                          c.get("stickers") or [], c.get("fade"), c.get("part"), c.get("effects") or [])
                for c in p["clips"]],
         cam=Rect(*(float(p["cam"][k]) for k in "xywh")) if p.get("cam") and p["cam"].get("enabled", True) else None,
         tracks={k: TrackFile(v["path"], v.get("offset", 0.0)) for k, v in p.get("tracks", {}).items()},

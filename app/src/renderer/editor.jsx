@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CamEditor, CamCrop, camStatus } from './cam-editor.jsx';
 import { BufferedVideo } from './buffered-video.jsx';
 import * as M from './editor-model.js';
+import * as FX from './effects-model.js';
 import * as S from './style-model.js';
 import { MOMENT_INFO } from './demo-data.js';
 import { api } from './api.js';
 import { Tour, EDITOR_TOUR, tourSteps } from './tour.jsx';
 import { THEMES, durationLabel } from './constants.js';
 import { chatBubbleImage, userColor } from './chat-bubble.js';
+import { CapcutButton } from './clips.jsx';
 import { voiceTextImage } from './voice-card.js';
 
 const THEME_LABELS = Object.fromEntries(THEMES.map((t) => [t.id, t.label]));
@@ -154,6 +156,98 @@ function VoiceView({ v, fmt, layout, portrait }) {
   );
 }
 
+/** Un time code modifiable (« 0:03.4 ») : validé avec Entrée ou en quittant le champ ; illisible → remis comme avant. */
+function ClockField({ value, onCommit, title }) {
+  const [text, setText] = useState(M.fmtClock(value));
+  useEffect(() => setText(M.fmtClock(value)), [value]);
+  const commit = () => {
+    const s = M.parseClock(text);
+    if (s === null) setText(M.fmtClock(value));
+    else if (Math.abs(s - value) > 0.04) onCommit(s);
+    else setText(M.fmtClock(value));
+  };
+  return <input className="clock" value={text} title={title} onChange={(e) => setText(e.target.value)} onBlur={commit}
+    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setText(M.fmtClock(value)); e.currentTarget.blur(); } }} />;
+}
+
+/**
+ * Quand la réplique s'affiche, en temps du clip (Sky 30/11 : « mettre un time code pour que ce soit plus précis ») :
+ * à taper, ou « ⏱ » pour prendre l'instant où est la vidéo.
+ */
+function VoiceTimes({ clip, v, now, onChange }) {
+  const shown = M.voiceShown(clip, v);
+  const a = shown.start - clip.start;
+  const b = shown.end - clip.start;
+  const here = Math.max(0, Math.min(clip.end, now) - clip.start);
+  const inClip = now >= clip.start && now <= clip.end;
+  return (
+    <div className="voicetimes">
+      <span className="note">Affichée de</span>
+      <ClockField value={a} title="Début (temps dans le clip, ex. 0:03.4)" onCommit={(s) => onChange({ from: s })} />
+      <button className="link" disabled={!inClip} title="Commencer à l'instant où est la vidéo" onClick={() => onChange({ from: here })}>⏱</button>
+      <span className="note">à</span>
+      <ClockField value={b} title="Fin (temps dans le clip)" onCommit={(s) => onChange({ to: s })} />
+      <button className="link" disabled={!inClip} title="Finir à l'instant où est la vidéo" onClick={() => onChange({ to: here })}>⏱</button>
+      {v.manual && <span className="note">· réglé à la main</span>}
+    </div>);
+}
+
+/**
+ * Effets du clip (Sky 30/11) : ceux posés tout seuls sur les kills, aces, clutchs… et ceux ajoutés à la main, avec
+ * leur time code et leur force. En bas : quels effets Sklip pose tout seul (zoom, tremblement, flash de base ;
+ * zoom lent, glitch, noir et blanc, vignette à cocher), retenus pour les prochains montages.
+ */
+function EffectsPanel({ project, setProject, clip, now }) {
+  const fx = FX.fxOf(project);
+  const list = FX.clipEffects(project, clip);
+  const [kind, setKind] = useState('zoom');
+  const setAuto = (k, on) => {
+    const auto = { ...fx.auto, [k]: on };
+    setProject(FX.setFx(project, { auto, on: true }));
+    api.updateSettings({ effectsAuto: auto }).catch(() => {});
+  };
+  return (
+    <div className="fxpanel">
+      {!fx.on && <div className="note">Effets coupés sur toute la vidéo. <button className="link" onClick={() => setProject(FX.setFx(project, { on: true }))}>Les remettre</button></div>}
+      {fx.on && !list.length && <div className="note">Pas d'effet dans ce clip.</div>}
+      {list.map((e) => {
+        const info = FX.EFFECTS[e.type];
+        return (
+          <div key={e.id} className="fxrow">
+            <div className="row nowrap">
+              <span className="fx-name" title={info.help}>{info.icon} {info.name}</span>
+              <span className="note">{e.auto ? 'auto' : 'à la main'}</span>
+              <select value={e.power || 2} title="Force" onChange={(ev) => setProject(FX.editEffect(project, clip, e, { power: Number(ev.target.value) }))}>
+                {FX.POWERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+              <button className="link" onClick={() => setProject(FX.removeEffect(project, e))}>Retirer</button>
+            </div>
+            <div className="voicetimes">
+              <span className="note">De</span>
+              <ClockField value={e.start - clip.start} title="Début (temps dans le clip)" onCommit={(s) => setProject(FX.editEffect(project, clip, e, { from: s }))} />
+              <span className="note">à</span>
+              <ClockField value={e.end - clip.start} title="Fin (temps dans le clip)" onCommit={(s) => setProject(FX.editEffect(project, clip, e, { to: s }))} />
+            </div>
+          </div>);
+      })}
+      <div className="row nowrap" style={{ marginTop: 6 }}>
+        <select value={kind} onChange={(e) => setKind(e.target.value)}>
+          {Object.entries(FX.EFFECTS).map(([k, e]) => <option key={k} value={k}>{e.icon} {e.name}</option>)}
+        </select>
+        <button className="btn ghost sm" title="À l'endroit de la barre rouge (touches : Z zoom, S tremblement, F flash)"
+          onClick={() => setProject(FX.addEffect(project, clip, kind, now))}>+ Ajouter ici</button>
+      </div>
+      <details className="fx-auto">
+        <summary>Effets posés tout seuls</summary>
+        {Object.entries(FX.EFFECTS).map(([k, e]) => (
+          <label key={k} className="check" title={e.help}>
+            <input type="checkbox" checked={!!fx.auto[k]} onChange={(ev) => setAuto(k, ev.target.checked)} /> {e.icon} {e.name}
+            <span className="note"> — {e.help}</span>
+          </label>))}
+      </details>
+    </div>);
+}
+
 /** Répliques des coéquipiers (vocal du jeu) : cocher = l'agent et sa phrase s'affichent sur la vidéo. */
 function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [], mates = {}, onMate = () => {} }) {
   const voices = clip.voices || [];
@@ -190,12 +284,14 @@ function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [
                 {agents.map((a) => <option key={a.uuid} value={a.uuid}>{a.name}</option>)}
               </optgroup>
             </select>
-            <span className="note">{M.fmtTime(v.start)}{v.src === 'discord' ? ' · Discord' : v.auto ? ' · entendu' : ''}</span>
+            <span className="note">{v.src === 'discord' ? 'Discord' : v.auto ? 'entendu' : ''}</span>
             {v.src === 'discord' && !v.agent && guess && (
               <button className="link" title="Le pote que tu choisis le plus souvent pour Discord"
                 onClick={() => pick(i, `p:${guess.name}`)}>C'est {guess.name} ?</button>)}
             <button className="link" onClick={() => setProject(M.removeVoice(project, clip.id, i))}>Retirer</button>
           </div>
+          <VoiceTimes clip={clip} v={v} now={now}
+            onChange={(t) => setProject(M.setVoiceTimes(project, clip.id, i, t))} />
           <input className="voicetext" value={v.text} placeholder="Ce que dit l'agent…"
             onChange={(e) => setProject(M.setVoice(project, clip.id, i, { text: e.target.value }))} />
         </div>))}
@@ -226,12 +322,25 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
     ? <CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} boxRatio={1080 / 640} />
     : <div className="pv-cam">CAM</div>;
   const camFull = vertical && layout === 'cam_full';
+  // Effets (zoom, tremblement, flash…) : mêmes formules qu'à l'export, appliqués à l'image du jeu.
+  const fx = clip ? FX.fxState(FX.clipEffects(project, clip), clip.start + player.local) : null;
+  const fxStyle = fx && (fx.zoom !== 1 || fx.gray || fx.glitch) ? {
+    transform: `translate(${(fx.dx * 100).toFixed(2)}%, ${(fx.dy * 100).toFixed(2)}%) scale(${fx.zoom.toFixed(4)})`,
+    filter: [fx.gray ? 'grayscale(1)' : '', fx.glitch ? `drop-shadow(${fx.glitch * 2}px 0 0 rgba(255,0,60,.65)) drop-shadow(-${fx.glitch * 2}px 0 0 rgba(0,220,255,.65))` : '']
+      .join(' ').trim() || undefined,
+  } : undefined;
+  const fxLayers = fx && (fx.flash > 0 || fx.vignette > 0) ? (
+    <>
+      {fx.vignette > 0 && <div className="pv-fx-vignette" style={{ opacity: 0.35 + fx.vignette * 0.2 }} />}
+      {fx.flash > 0 && <div className="pv-fx-flash" style={{ opacity: fx.flash }} />}
+    </>) : null;
   const gameBox = (
     <div className="pv-game" style={{ '--c': mm ? info(mm.type).color : '#333' }}>
-      {videoSrc && clip ? <div className="bv"><BufferedVideo src={videoSrc} time={clip.start + player.local} playing={player.playing}
+      {videoSrc && clip ? <div className="bv" style={fxStyle}><BufferedVideo src={videoSrc} time={clip.start + player.local} playing={player.playing}
         upcoming={upcoming} muted={false} stallRef={player.stallRef} /></div> : (
-        <span>{clip ? `${mm ? momentLabel(mm) : 'Clip'} · ${M.fmtTime(clip.start + player.local)}` : 'Aucun clip'}</span>
+        <span className="pv-noclip" style={fxStyle}>{clip ? `${mm ? momentLabel(mm) : 'Clip'} · ${M.fmtTime(clip.start + player.local)}` : 'Aucun clip'}</span>
       )}
+      {fxLayers}
     </div>
   );
   return (
@@ -461,6 +570,13 @@ function Timeline({ project, setProject, selected, setSelected, player, speech }
                     <span>{(c.end - c.start).toFixed(1)} s</span>
                     <span className="tl-time" title="Moment du stream où commence ce clip">{c.joined ? '✂ ' : ''}{M.fmtTime(c.start)}</span>
                   </div>
+                  <div className="tl-fx">
+                    {FX.clipEffects(project, c).map((e) => (
+                      <span key={e.id} className="tl-fx-mark" title={`${FX.EFFECTS[e.type].name} à ${M.fmtClock(e.start - c.start)}`}
+                        style={{ left: (e.start - c.start) * pps, width: Math.max(10, (e.end - e.start) * pps) }}
+                        onPointerDown={(ev) => { ev.stopPropagation(); player.setT(offsets[i] + (e.start - c.start)); }}>
+                        {FX.EFFECTS[e.type].icon}</span>))}
+                  </div>
                   <div className={'h r' + (cut.end ? ' cuts' : '')} title={cut.end ? 'Coupe une phrase' : undefined}
                     onPointerDown={(e) => onTrimDown(e, c, 'end')} />
                 </div>
@@ -567,7 +683,14 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
   const [retargeting, setRetargeting] = useState(false);
   const [musicTracks, setMusicTracks] = useState(null);     // musiques libres (pack + « Mes musiques »)
   const [discordMates, setDiscordMates] = useState({});     // potes choisis pour Discord (réglages) : { bom: 7 }
-  useEffect(() => { api.getSettings().then((s) => setDiscordMates((s && s.discordMates) || {})).catch(() => {}); }, []);
+  useEffect(() => {
+    api.getSettings().then((s) => {
+      setDiscordMates((s && s.discordMates) || {});
+      // Effets posés tout seuls : ceux cochés la dernière fois (nouveau montage seulement).
+      const auto = s && s.effectsAuto;
+      if (auto && Object.keys(auto).length) setProject((p) => ((p.fx && p.fx.auto) ? p : FX.setFx(p, { auto })));
+    }).catch(() => {});
+  }, []);
   useEffect(() => { api.listMusic().then(setMusicTracks).catch(() => setMusicTracks([])); }, []);
   // Sauvegarde automatique (1 s après la dernière modification) : rien n'est perdu en fermant l'éditeur.
   useEffect(() => {
@@ -664,6 +787,12 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
       if (e.code === 'Space') { e.preventDefault(); view.player.setPlaying(!view.player.playing); }
       if (e.key === 'Escape' && peek) setPeek(null);
       if (e.key === 'Home') view.player.setT(0);
+      // Effets à l'endroit de la barre rouge : Z zoom, S tremblement (secousse), F flash.
+      const fxKey = { z: 'zoom', s: 'shake', f: 'flash' }[e.key.toLowerCase()];
+      if (fxKey && !peek && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const c = view.project.clips[view.player.idx];
+        if (c) setProject((p) => FX.addEffect(p, c, fxKey, c.start + view.player.local));
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
         setProject((p) => M.removeClip(p, selected)); setSelected(null);
       }
@@ -821,6 +950,10 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
             title={project.texts.subtitles ? 'Enlever les sous-titres de toute la vidéo' : 'Mettre les sous-titres sur toute la vidéo'}
             onClick={() => setProject({ ...project, texts: { ...project.texts, subtitles: !project.texts.subtitles } })}>
             💬 Sous-titres{project.texts.subtitles ? ' ✓' : ''}</button>
+          <button className={'btn ghost sm' + (FX.fxOf(project).on ? ' on' : '')}
+            title={FX.fxOf(project).on ? 'Enlever les effets (zoom, tremblement, flash…) de toute la vidéo' : 'Mettre les effets (zoom sur les kills, tremblement, flash…)'}
+            onClick={() => setProject(FX.setFx(project, { on: !FX.fxOf(project).on }))}>
+            ✨ Effets{FX.fxOf(project).on ? ' ✓' : ''}</button>
           <button className="btn ghost sm" title={`Webcam : ${camStatus(camSource)}`} onClick={() => setCamOpen(true)}>
             📷 Webcam{camSource === 'auto_failed' ? ' ⚠' : ''}</button>
           <button className="btn" data-tour="export" onClick={doExport} disabled={!project.clips.length}>Exporter</button>
@@ -1030,6 +1163,9 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                 <ChatPicker project={project} setProject={setProject} clip={clip} gameBusy={gameChatBusy} source="game"
                   now={Math.round((clip.start + player.local) * 100) / 100} />
               </div>
+              <div className="lbl" style={{ marginTop: 14 }}>✨ Effets</div>
+              <EffectsPanel project={project} setProject={setProject} clip={clip}
+                now={Math.round((clip.start + player.local) * 100) / 100} />
               <button className="btn ghost danger" style={{ marginTop: 14 }}
                 onClick={() => { setProject(M.removeClip(project, clip.id)); setSelected(null); }}>Retirer ce clip</button>
             </>
@@ -1138,6 +1274,12 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
               <div>{exportState.message}</div>
               <div className="bar"><div style={{ width: `${Math.round((exportState.fraction || 0) * 100)}%` }} /></div>
               {exportState.post && exportState.fraction >= 1 && <PostIdea post={exportState.post} />}
+              {exportState.output && exportState.fraction >= 1 && (
+                <div className="row export-next">
+                  <div className="export-drag" draggable title="Glisse la vidéo dans CapCut, TikTok Studio ou YouTube Studio"
+                    onDragStart={(e) => { e.preventDefault(); api.dragClip(exportState.output); }}>⇱ Glisse la vidéo</div>
+                  <CapcutButton file={exportState.output} />
+                </div>)}
             </>)}
           <button className="link" onClick={() => setExportState(null)}>Fermer</button>
         </div>)}

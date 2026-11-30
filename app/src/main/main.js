@@ -678,6 +678,16 @@ app.whenReady().then(() => {
   ipcMain.handle('clips:list', () => libraryRoots().flatMap((r) => clipsLib.listClips(r)).sort((a, b) => b.mtime - a.mtime));
   ipcMain.handle('clips:posted', (_e, file, posted) => clipInLibrary(file) && clipsLib.setPosted(file, !!posted));
   ipcMain.handle('clips:show', (_e, file) => { if (clipInLibrary(file)) shell.showItemInFolder(file); });
+  // « Ouvrir le dossier des clips » (Sky 30/11 : « ma pote a exporté mais ne trouve pas son clip ») : le dossier
+  // « montages » du dernier export, sa vidéo sélectionnée ; sans export, le dossier des lives de Sklip.
+  ipcMain.handle('clips:openFolder', () => {
+    const last = libraryRoots().flatMap((r) => clipsLib.listClips(r)).sort((a, b) => b.mtime - a.mtime)[0];
+    if (last && clipInLibrary(last.file)) { shell.showItemInFolder(last.file); return last.file; }
+    const dir = path.join(libraryRoot(), 'Streams');
+    fs.mkdirSync(dir, { recursive: true });
+    shell.openPath(dir);
+    return dir;
+  });
   ipcMain.handle('clips:open', (_e, file) => (clipInLibrary(file) ? shell.openPath(file) : null));
   // TikTok Studio / YouTube Studio : l'appli installée sur le PC (Chrome / Edge) si elle existe, sinon le site.
   const studioApp = (which) => {
@@ -691,7 +701,25 @@ app.whenReady().then(() => {
       return studioApps.launchCommand({ target: l.target, args: l.args }, studioApps.SITES[which].url);
     } catch { return null; }
   };
-  ipcMain.handle('clips:apps', () => ({ tiktok: !!studioApp('tiktok'), youtube: !!studioApp('youtube') }));
+  const capcut = () => {
+    if (process.platform !== 'win32') return null;
+    const dirs = [path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      path.join(process.env.ProgramData || 'C:/ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs')];
+    return studioApps.capcutExe({ localAppData: process.env.LOCALAPPDATA, links: studioApps.startMenuLinks(dirs),
+      readLink: (l) => shell.readShortcutLink(l) });
+  };
+  ipcMain.handle('clips:apps', () => ({ tiktok: !!studioApp('tiktok'), youtube: !!studioApp('youtube'), capcut: !!capcut() }));
+  // CapCut : ouvert, et la vidéo montrée dans l'Explorateur (à glisser dans CapCut : il n'accepte pas de fichier en argument).
+  ipcMain.handle('clips:capcut', (_e, file) => {
+    const exe = capcut();
+    if (!exe || !clipInLibrary(file)) return false;
+    try {
+      require('node:child_process').spawn(exe, [], { detached: true, stdio: 'ignore' }).unref();
+      shell.showItemInFolder(file);
+      log.info('Clips : CapCut ouvert');
+      return true;
+    } catch (e) { log.warn(`Clips : CapCut pas ouvert (${e.message})`); return false; }
+  });
   ipcMain.handle('clips:site', (_e, which) => {
     const site = studioApps.SITES[which];
     if (!site) return null;

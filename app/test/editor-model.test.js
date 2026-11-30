@@ -386,3 +386,26 @@ test('Discord : les potes souvent choisis passent en premier et sont proposés',
   assert.equal(M.discordGuess(team, {}), null);                        // jamais choisi : pas de proposition
   assert.equal(M.discordGuess(team, { m8tof: 9 }), null);              // pote pas dans cette partie
 });
+
+test('réplique d\'un coéquipier : time code réglé à la main, au dixième', () => {
+  const c = { id: 'c1', start: 100, end: 120, voices: [{ agent: 'v1', name: 'Viper', start: 105, end: 106, text: 'oui', on: true, auto: true }] };
+  let p = { clips: [c] };
+  p = m.setVoiceTimes(p, 'c1', 0, { from: 3.4 });
+  let v = p.clips[0].voices[0];
+  assert.deepEqual(m.voiceShown(p.clips[0], v), { start: 103.4, end: 107.3 });   // fin gardée
+  p = m.setVoiceTimes(p, 'c1', 0, { to: 5.2 });
+  v = p.clips[0].voices[0];
+  assert.deepEqual(m.voiceShown(p.clips[0], v), { start: 103.4, end: 105.2 });   // exactement, sans marge ajoutée
+  assert.equal(m.voiceAt(p.clips[0], 105.3), null);
+  p = m.setVoiceTimes(p, 'c1', 0, { from: 6 });                                   // début après la fin : même durée
+  assert.deepEqual(m.voiceShown(p.clips[0], p.clips[0].voices[0]), { start: 106, end: 107.8 });
+  p = m.setVoiceTimes(p, 'c1', 0, { to: 99 });                                    // bornée au clip
+  assert.equal(m.voiceShown(p.clips[0], p.clips[0].voices[0]).end, 120);
+  assert.equal(m.parseClock('3,4'), 3.4);
+  assert.equal(m.parseClock('1:05.2'), 65.2);
+  assert.equal(m.parseClock(' 12 s'), 12);
+  assert.equal(m.parseClock('1:75'), null);
+  assert.equal(m.parseClock('abc'), null);
+  assert.equal(m.fmtClock(3.44), '0:03.4');
+  assert.equal(m.fmtClock(65.2), '1:05.2');
+});

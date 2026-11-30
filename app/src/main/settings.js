@@ -41,6 +41,7 @@ const DEFAULTS = {
   lastSessionFolder: null,               // dernier stream analysé (ouvert par « Montage »)
   friends: [],                           // amis de confiance (pseudos Twitch) : [{ login, autoAccept }]
   sceneTypes: {},                        // scènes OBS choisies par le streamer : { « Valorant »: 'jeu', « Just Chatting »: 'discussion', … }
+  effectsAuto: {},                       // effets posés tout seuls (éditeur) : { glitch: true… }, les derniers cochés
   discordMates: {},                      // potes choisis pour les phrases Discord : { « bom »: 7 } (proposés en premier)
 };
 

@@ -54,7 +54,8 @@ const mock = (() => {
         post: { title: 'Best-of du live : VICTOIRE 13-11 🏆 (+16 RR)', hashtags: ['#valorant', '#ranked'] } },
     ],
     clipPosted: async () => true,
-    showClip: noop, openClip: noop, openUploadSite: noop, studioApps: async () => ({ tiktok: true, youtube: false }), dragClip: noop,
+    showClip: noop, openClip: noop, openClipsFolder: async () => 'C:/Users/sky/Documents/Sklip/Streams/2026-11-26_ranked/montages/sklip_kills_9x16.mp4'.split('/').join(String.fromCharCode(92)), openUploadSite: noop, studioApps: async () => ({ tiktok: true, youtube: false, capcut: true }),
+    openCapcut: async () => true, dragClip: noop,
     listMusic: async () => [
       { file: 'C:/demo/Night Drive.mp3', title: 'Night Drive', artist: 'Pack Sklip', duration: 152 },
       { file: 'C:/demo/Neon Tears.mp3', title: 'Neon Tears', artist: 'Pack Sklip', duration: 128 },
@@ -87,7 +88,7 @@ const mock = (() => {
     openVideo: async () => null,
     analyzeVideo: async () => ({ folder: 'demo' }),
     reanalyze: async () => { await new Promise((r) => setTimeout(r, 1500)); return { folder: 'demo' }; },
-    appVersion: async () => '0.1.18',
+    appVersion: async () => '0.1.19',
     // Aperçu : localStorage demoUpdate = {"status":"ready","version":"0.1.18"} pour voir le bandeau.
     updateState: async () => { try { return JSON.parse(localStorage.getItem('demoUpdate') || 'null') || { status: 'idle' }; } catch { return { status: 'idle' }; } },
     updateInstall: async () => { window.alert('Aperçu : Sklip redémarrerait sur la nouvelle version.'); return true; },

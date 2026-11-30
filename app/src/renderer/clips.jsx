@@ -6,6 +6,28 @@ import * as M from './editor-model.js';
 const mo = (b) => `${Math.max(1, Math.round(b / 1e6))} Mo`;
 const when = (ms) => new Date(ms).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+/**
+ * « Ouvrir dans CapCut » (Sky 30/11) : seulement si CapCut pour PC est installé. CapCut s'ouvre et la vidéo est
+ * montrée dans l'Explorateur ; on la glisse (depuis Sklip ou l'Explorateur) dans « Importer » de CapCut.
+ */
+export function CapcutButton({ file, small = true }) {
+  const [has, setHas] = useState(false);
+  const [note, setNote] = useState('');
+  useEffect(() => { (api.studioApps ? api.studioApps() : Promise.resolve({})).then((a) => setHas(!!(a && a.capcut))).catch(() => {}); }, []);
+  if (!has || !file) return null;
+  const open = async () => {
+    const ok = await api.openCapcut(file).catch(() => false);
+    setNote(ok ? "CapCut s'ouvre : crée un projet, puis glisse la vidéo dedans (depuis Sklip ou le dossier qui s'est ouvert)."
+      : "CapCut n'a pas pu s'ouvrir.");
+  };
+  return (
+    <>
+      <button className={'btn ghost' + (small ? ' sm' : '')} onClick={open}
+        title="Ouvre CapCut sur ton PC, pour ajouter musique, effets… Puis glisse la vidéo dans CapCut.">✂️ CapCut</button>
+      {note && <div className="note capcut-note">{note}</div>}
+    </>);
+}
+
 function ClipCard({ c, onPosted }) {
   const [copied, setCopied] = useState(null);
   const [thumb, setThumb] = useState({ file: c.thumbnail, v: 0, index: c.thumbnailIndex || 0, busy: false, note: '' });
@@ -45,6 +67,7 @@ function ClipCard({ c, onPosted }) {
           <button className="btn ghost sm" title="Pour la description de YouTube"
             onClick={() => copy('tags', tags)}>{copied === 'tags' ? 'Copié ✓' : 'Hashtags'}</button>
           <button className="btn ghost sm" onClick={() => api.showClip(c.file)}>Dossier</button>
+          <CapcutButton file={c.file} />
         </div>
         {(post.description || thumb.file) && (
           <div className="cc-yt">
@@ -77,6 +100,7 @@ export function Clips({ setPage }) {
   const [clips, setClips] = useState(null);
   const [hidePosted, setHidePosted] = useState(false);
   const [apps, setApps] = useState({});          // { tiktok: true } : l'appli est installée sur le PC
+  const [where, setWhere] = useState('');        // chemin ouvert par « Ouvrir le dossier des clips »
   useEffect(() => { (api.studioApps ? api.studioApps() : Promise.resolve({})).then((a) => setApps(a || {})).catch(() => {}); }, []);
   const load = () => api.listClips().then(setClips).catch(() => setClips([]));
   useEffect(() => { load(); }, []);
@@ -99,7 +123,11 @@ export function Clips({ setPage }) {
           Ouvrir YouTube Studio{apps.youtube ? ' (appli)' : ''}</button>
         <label className="check"><input type="checkbox" checked={hidePosted} onChange={(e) => setHidePosted(e.target.checked)} /> Cacher les clips déjà postés</label>
         <button className="btn ghost sm" onClick={load}>Actualiser</button>
+        <button className="btn ghost sm" title="Ouvre l'Explorateur sur le dossier de ta dernière vidéo exportée"
+          onClick={async () => { const p = await api.openClipsFolder().catch(() => ''); setWhere(p || ''); }}>📂 Ouvrir le dossier des clips</button>
       </div>
+      {where && <div className="note" style={{ margin: '-8px 0 14px' }}>Ouvert : <code>{where}</code>
+        <br />Chaque live a son dossier dans <b>Sklip\Streams</b>, et ses vidéos sont dans le sous-dossier <b>montages</b>.</div>}
       {clips && !clips.length && (
         <div className="banner">Pas encore de clip fini. Dans « Montage », clique sur « Exporter » : la vidéo arrivera ici.
           <button className="btn sm" style={{ marginLeft: 10 }} onClick={() => setPage('montage')}>Aller au montage</button></div>)}

@@ -31,3 +31,18 @@ test("YouTube : l'appli « YouTube Studio » ou « YouTube » ouverte sur la pag
   assert.strictEqual(path.basename(S.pickShortcut(['a/YouTube Music.lnk', 'a/YouTube.lnk'], 'youtube')), 'YouTube.lnk');
   assert.strictEqual(S.pickShortcut(['a/YouTube Music.lnk'], 'youtube'), null);
 });
+
+test('CapCut pour PC : trouvé dans AppData/Local, sinon par son raccourci, sinon rien', () => {
+  const { capcutExe } = require('../src/main/studio-apps');
+  const path = require('node:path');
+  const local = String.raw`C:\Users\sky\AppData\Local`;
+  const direct = path.join(local, 'CapCut', 'Apps', 'CapCut.exe');
+  assert.strictEqual(capcutExe({ localAppData: local, exists: (f) => f === direct }), direct);
+  const lnk = String.raw`C:\ProgramData\Start Menu\Programs\CapCut\CapCut.lnk`;
+  const target = String.raw`D:\Apps\CapCut\CapCut.exe`;
+  assert.strictEqual(capcutExe({ localAppData: local, links: [String.raw`C:\x\TikTok.lnk`, lnk],
+    readLink: () => ({ target }), exists: (f) => f === target }), target);
+  assert.strictEqual(capcutExe({ localAppData: local, links: [lnk], readLink: () => ({ target: String.raw`C:\Windows\notepad.exe` }),
+    exists: (f) => f !== direct }), null);                       // un raccourci « CapCut » qui n'ouvre pas CapCut
+  assert.strictEqual(capcutExe({ localAppData: local, exists: () => false }), null);
+});

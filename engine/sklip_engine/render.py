@@ -1,6 +1,7 @@
 """Rendu des montages avec FFmpeg : découpe, mise en page 16:9 / 9:16, mix des pistes, export."""
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import subprocess
@@ -81,6 +82,7 @@ class RenderClip:
     fade: float | None = None                     # fondu de ce clip (None = celui du montage). 0 : coupe franche
                                                   # (coupes du teaser : un fondu au noir ferait une pause entre les kills)
     part: str | None = None                       # vidéo YouTube : « game:3 » / « talk » (écran entre deux parties)
+    effects: list = field(default_factory=list)   # zoom, tremblement, flash… [{type, start, end, power}] (temps du clip)
 
 
 @dataclass
@@ -171,16 +173,73 @@ def sticker_filter(inp: str, s: dict, k: int, last: str) -> tuple[str, str]:
     return chain, f"[sto{k}]"
 
 
+# ── Effets (Sky 30/11 : « zoom, tremblement de cam etc. ») ──────────────────────────────────────────────────
+# Mêmes formules que l'aperçu de l'éditeur (app/src/renderer/effects-model.js, fxState). Appliqués à l'image du
+# jeu seulement (la webcam ne tremble pas), avant les bulles, les agents et les sous-titres.
+FX_ZOOM = (0.1, 0.18, 0.28)
+FX_ZOOM_SLOW = (0.08, 0.15, 0.25)
+FX_SHAKE = (0.008, 0.015, 0.025)
+FX_FLASH = (0.35, 0.55, 0.8)
+FX_GLITCH = (6, 12, 20)                 # décalage rouge / bleu en pixels
+
+
+def _fx_level(e) -> int:
+    return min(3, max(1, int(e.get("power") or 2))) - 1
+
+
+def effects_filter(effects: list, w: int, h: int) -> str:
+    """Filtres FFmpeg (séparés par des virgules) pour une image w × h, ou "" s'il n'y a rien à faire."""
+    zoom, dx, dy, flash, extra = [], [], [], [], []
+    for e in effects or []:
+        a, b = float(e["start"]), float(e["end"])
+        if b - a < 0.02:
+            continue
+        d, k, typ = max(0.05, b - a), _fx_level(e), e.get("type")
+        on = f"between(t,{a:.3f},{b:.3f})"
+        u = f"(t-{a:.3f})"
+        if typ == "zoom":
+            zoom.append(f"{on}*{FX_ZOOM[k]}*if(lt({u},0.08),{u}/0.08,exp(-({u}-0.08)/{d * 0.35:.4f}))")
+        elif typ == "zoomslow":
+            zoom.append(f"{on}*{FX_ZOOM_SLOW[k]}*(0.5-0.5*cos(PI*min(1,{u}/{d:.4f})))")
+        elif typ == "shake":
+            amp = FX_SHAKE[k]
+            env = f"{on}*{amp}*(1-{u}/{d:.4f})"
+            zoom.append(f"{on}*{2.2 * amp:.4f}")
+            dx.append(f"{env}*sin({u}*{2 * math.pi * 13:.4f})")
+            dy.append(f"{env}*cos({u}*{2 * math.pi * 11:.4f})")
+        elif typ == "flash":
+            flash.append(f"{on}*{FX_FLASH[k]}*exp(-{u}/{d * 0.35:.4f})")
+        elif typ == "glitch":
+            px = FX_GLITCH[k]
+            extra.append(f"rgbashift=rh={px}:bh=-{px}:rv={px // 3}:enable='{on}'")
+        elif typ == "bw":
+            extra.append(f"hue=s=0:enable='{on}'")
+        elif typ == "vignette":
+            extra.append(f"vignette=a={(0.35, 0.5, 0.65)[k]}:enable='{on}'")
+    out = []
+    if zoom:
+        z = "(1+" + "+".join(zoom) + ")"
+        # Image agrandie (taille paire), puis recadrée au centre ; le tremblement décale le recadrage.
+        sx = "+".join(dx) if dx else "0"
+        sy = "+".join(dy) if dy else "0"
+        out.append(f"scale=w='2*trunc({w}*{z}/2)':h='2*trunc({h}*{z}/2)':eval=frame")
+        out.append(f"crop={w}:{h}:x='clip((iw-{w})/2+({sx})*{w},0,iw-{w})':y='clip((ih-{h})/2+({sy})*{h},0,ih-{h})'")
+    if flash:
+        out.append(f"eq=brightness='min(1,{'+'.join(flash)})':eval=frame")
+    out += extra
+    return ",".join(out)
+
+
 def video_filter(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None, fps: int,
                  dur: float, fade: float, post: str = "", friend: dict | None = None,
                  friend_input: str | None = None, friend_delay: float = 0.0, focus: tuple | None = None,
-                 stickers: list | None = None, zooms: list | None = None) -> str:
+                 stickers: list | None = None, zooms: list | None = None, effects: list | None = None) -> str:
     """Graphe vidéo pour un clip. Entrée [0:v], sortie [v]. `post` : filtre ajouté après la mise en page
     (ex. incrustation des sous-titres). `friend` : réaction d'un pote (entrée `friend_input`)."""
     tail = [post] if post else []
     if fade > 0 and dur > 2 * fade:
         tail += [f"fade=t=in:st=0:d={fade}", f"fade=t=out:st={dur - fade:.3f}:d={fade}"]
-    base = _layout(fmt, layout, src_w, src_h, cam, fps, focus)
+    base = _layout(fmt, layout, src_w, src_h, cam, fps, focus, effects)
     last = "[lay]"
     if zooms and cam is not None and fmt == "16x9":
         from .youtube import cam_zoom_filter
@@ -197,8 +256,14 @@ def video_filter(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None
 
 
 def _layout(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None, fps: int,
-            focus: tuple | None = None) -> str:
-    """Mise en page du clip : entrée [0:v], sortie [lay]."""
+            focus: tuple | None = None, effects: list | None = None) -> str:
+    """Mise en page du clip : entrée [0:v], sortie [lay]. `effects` : appliqués à l'image du jeu."""
+    stacked = fmt != "16x9" and layout in ("cam_top", "cam_bottom") and cam is not None
+    if effects and not stacked:
+        w, h = (1920, 1080) if fmt == "16x9" else (1080, 1920)
+        fx = effects_filter(effects, w, h)
+        if fx:
+            return _layout(fmt, layout, src_w, src_h, cam, fps, focus).replace("[lay]", "[lay0]") + f";[lay0]{fx}[lay]"
     if fmt == "16x9":
         return (f"[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
                 f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[lay]")
@@ -230,6 +295,9 @@ def _layout(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None, fps
     cam_chain = (f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{cam_h}:force_original_aspect_ratio=increase,"
                  f"crop={W}:{cam_h}")
     game_chain = f"crop={gw}:{src_h}:(iw-{gw})/2:0,scale={W}:{game_h}"
+    fx = effects_filter(effects, W, game_h) if effects else ""
+    if fx:
+        game_chain += "," + fx
     order = "[cam][game]" if layout == "cam_top" else "[game][cam]"
     return (f"[0:v]split=2[a][b];[a]{cam_chain}[cam];[b]{game_chain}[game];"
             f"{order}vstack=inputs=2,setsar=1,fps={fps}[lay]")
@@ -307,7 +375,7 @@ def _clip_cmd(spec: MontageSpec, clip: RenderClip, src: dict, out: str, enc: str
     vf = video_filter(spec.fmt, clip.layout, src["width"], src["height"], cam, spec.fps, dur, vfade,
                       post=ass_filter(ass_file) if ass_file else "", friend=clip.friend if friend_input else None,
                       friend_input=friend_input, friend_delay=friend_delay, focus=clip.focus, stickers=stickers,
-                      zooms=zooms)
+                      zooms=zooms, effects=clip.effects)
     cmd += ["-filter_complex", vf + ";" + ";".join(audio_parts), "-map", "[v]", "-map", "[a]",
             *encoder_args(enc), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", out]
     return cmd

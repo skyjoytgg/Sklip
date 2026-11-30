@@ -1,7 +1,7 @@
 {
   "name": "sklip",
   "productName": "Sklip",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Montage automatique des moments forts de tes streams Twitch Valorant",
   "main": "src/main/main.js",
   "private": true,
@@ -30,6 +30,7 @@
       "src/preload.js",
       "src/renderer/index.html",
       "src/renderer/editor-model.js",
+      "src/renderer/effects-model.js",
       "src/renderer/style-model.js",
       "src/renderer/styles.css",
       "dist/renderer.js",

@@ -951,3 +951,31 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
     (`UpdateButton`, Sky 30/11 : « uniquement si une mise à jour est disponible »), visible seulement quand la nouvelle
     version est téléchargée (« Mise à jour… 42 % » pendant le téléchargement) ; clic → confirmation, quitAndInstall
     silencieux + relance (l'analyse en cours est reprise). Sans clic : installée à la fermeture. Les potes reçoivent le bandeau à partir de la version suivante.
+
+## 30/11/2026
+
+1. **Time code des répliques des coéquipiers** (Sky : « quand les agents parlent, ajouter la possibilité de mettre un
+   time code pour que ce soit plus précis ») : dans l'éditeur, chaque réplique a « Affichée de [0:03.4] ⏱ à [0:05.8] ⏱ »
+   (temps dans le clip, au dixième ; « 3,4 », « 1:05.2 »… acceptés ; ⏱ = instant où est la vidéo). Réglé à la main →
+   `manual: true`, affichée exactement sur ce passage, dans l'aperçu comme à l'export (`voiceShown`, `setVoiceTimes`).
+2. **Losanges dans certains sous-titres** (Sky) : la réponse du moteur (sous-titres, plusieurs Ko) arrive à l'appli
+   en morceaux ; `chunk.toString('utf8')` cassait un « é » coupé entre deux morceaux → « �� », au hasard.
+   `engine-bridge.js` : `utf8Reader()` (StringDecoder) pour le moteur et le moteur léger. Vérifié sur une vraie VOD.
+3. **CapCut pour PC** (Sky : « à l'export, la possibilité de mettre sur CapCut en ouvrant l'appli du PC si elle est
+   installée ») : bouton « ✂️ CapCut » à la fin de l'export (avec « ⇱ Glisse la vidéo ») et sur chaque carte de
+   l'onglet Clips, seulement si CapCut est trouvé (`studio-apps.capcutExe` : %LOCALAPPDATA%\CapCut\Apps\CapCut.exe,
+   sinon raccourci « CapCut » du menu Démarrer). CapCut n'accepte pas de vidéo en argument (rien de documenté) :
+   Sklip l'ouvre et montre la vidéo dans l'Explorateur, à glisser dans CapCut.
+4. **Effets vidéo** (Sky : « zoom, tremblement de cam etc. » → « 1, tu peux les mettre de base, 2-3 seraient à
+   cocher ») : `app/src/renderer/effects-model.js` + `engine render.effects_filter`. De base, posés tout seuls :
+   🔍 zoom punch sur chaque kill, 📳 tremblement (multi-kill, ace, cri), ⚡ flash (dernier kill d'un ace / clutch).
+   À cocher (« Effets posés tout seuls », retenus dans les réglages) : 🔎 zoom lent avant le kill qui gagne un clutch,
+   🌈 glitch sur les kills d'un multi-kill, ⚫ noir et blanc (mort drôle, défaite), 🌑 vignette pendant un clutch.
+   Les effets auto sont recalculés depuis les moments (suivent coupes, rognages, teaser) ; project.fx garde les
+   ajouts / retraits à la main. Éditeur : bouton « ✨ Effets ✓ », repères dans la timeline (clic = y aller), panneau
+   « ✨ Effets » du clip (time code, force Léger / Moyen / Fort, Retirer, + Ajouter ici), touches Z / S / F.
+   Aperçu en direct (mêmes formules, CSS) ; à l'export, seulement l'image du jeu (la webcam ne bouge pas).
+   Pas encore : ralenti et arrêt sur image (changent la durée du clip → musique, sous-titres, répliques à décaler).
+5. **« 📂 Ouvrir le dossier des clips »** dans l'onglet Clips (Sky : « ma pote a exporté mais ne trouve pas son
+   clip ») : ouvre l'Explorateur sur la dernière vidéo exportée (sélectionnée), sinon sur Sklip\Streams ; le chemin
+   ouvert est affiché, avec « chaque live a son dossier, les vidéos sont dans montages ».

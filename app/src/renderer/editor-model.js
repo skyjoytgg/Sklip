@@ -2,6 +2,7 @@
 // Un projet de montage = { streamDuration, fmt, bpm, clips: [...], volumes, texts }.
 
 const { isViewerMessage, cleanChatText } = require('../main/chat-bots');
+const FX = require('./effects-model');
 
 const TRACKS = ['game', 'mic', 'discord', 'music'];
 const TRACK_LABELS = { game: 'Jeu', mic: 'Micro', discord: 'Discord', music: 'Musique' };
@@ -729,6 +730,8 @@ const VOICE_AFTER = 0.8;         // … et un peu après la fin de la phrase
 
 /** Moment où la réplique est affichée (temps du stream), sans sortir du clip. */
 function voiceShown(c, v) {
+  // Time code réglé à la main (Sky 30/11) : affichée exactement de « start » à « end ».
+  if (v.manual) return { start: round(Math.max(c.start, v.start)), end: round(Math.min(c.end, Math.max(v.end, v.start + 0.3))) };
   const a = Math.max(c.start, v.start - 0.2);
   return { start: round(a), end: round(Math.min(c.end, Math.max(v.end + VOICE_AFTER, a + VOICE_MIN))) };
 }
@@ -737,6 +740,42 @@ function setVoice(p, id, i, patch) {
   const c = p.clips.find((x) => x.id === id);
   if (!c || !c.voices[i]) return p;
   return updateClip(p, id, { voices: c.voices.map((v, k) => (k === i ? { ...v, ...patch } : v)) });
+}
+
+/**
+ * Time code d'une réplique (Sky 30/11 : « mettre un time code pour que ce soit plus précis ») : `from` / `to` en
+ * secondes depuis le début du clip, l'un ou l'autre. La réplique s'affiche alors exactement sur ce passage.
+ */
+function setVoiceTimes(p, id, i, { from, to } = {}) {
+  const c = p.clips.find((x) => x.id === id);
+  if (!c || !c.voices[i]) return p;
+  const cur = voiceShown(c, c.voices[i]);
+  const len = c.end - c.start;
+  let a = from === undefined ? cur.start - c.start : Math.min(Math.max(0, from), Math.max(0, len - 0.3));
+  let b = to === undefined ? cur.end - c.start : Math.min(Math.max(0, to), len);
+  if (b < a + 0.3) {
+    if (to === undefined) b = Math.min(len, a + Math.max(0.3, cur.end - cur.start));   // début déplacé : même durée
+    else a = Math.max(0, b - 0.3);
+  }
+  if (b < a + 0.3) b = Math.min(len, a + 0.3);
+  return setVoice(p, id, i, { start: round(c.start + a), end: round(c.start + b), manual: true });
+}
+
+/** « 3 », « 3.4 », « 3,4 », « 1:05 », « 1:05.2 » → secondes (null si illisible). */
+function parseClock(text) {
+  const m = /^\s*(?:(\d+):)?(\d+(?:[.,]\d*)?)\s*s?\s*$/.exec(String(text || ''));
+  if (!m) return null;
+  const sec = Number(m[2].replace(',', '.'));
+  if (m[1] !== undefined && sec >= 60) return null;
+  return (m[1] ? Number(m[1]) * 60 : 0) + sec;
+}
+
+/** Secondes → « 0:03.4 » (au dixième, pour les time codes des répliques). */
+function fmtClock(s) {
+  const t = Math.round(Math.max(0, s) * 10) / 10;
+  const m = Math.floor(t / 60);
+  const sec = (t - m * 60).toFixed(1).padStart(4, '0');
+  return `${m}:${sec}`;
 }
 
 /** Réplique ajoutée à la main à l'instant `t` (agent choisi, texte à écrire). */
@@ -914,6 +953,7 @@ function toRenderSpec(p, { video, output, cam, tracks, musicFile, musicStart, po
       moments: c.moments, words: p.texts.subtitles ? clipWordsForRender(c) : undefined, friend: friendForRender(c),
       stickers: stickers[c.id] && stickers[c.id].length ? stickers[c.id] : undefined,
       part: parts[i] || undefined,
+      effects: (() => { const fx = FX.effectsForRender(p, c); return fx.length ? fx : undefined; })(),   // zoom, tremblement…
       fade: c.teaser || p.youtube ? 0 : undefined })),        // teaser, YouTube : coupes franches, sans fondu au noir
   };
 }
@@ -935,7 +975,7 @@ module.exports = {
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
   REACTION_MODES, PIP_POSITIONS, CUT_DURATIONS, attachReactions, setFriend, friendAt,
   chatNear, gameChatNear, gameChatFromSession, carryChoices, GAME_CHAT_COLORS, chatReadTime, isChatShown, toggleChat, moveChat, chatAt, chatPlacement, chatWidth,
-  voiceShown, setVoice, addVoice, removeVoice, voiceAt, voicePlacement,
+  voiceShown, setVoice, setVoiceTimes, parseClock, fmtClock, addVoice, removeVoice, voiceAt, voicePlacement,
   planMusic, musicName, setBgm, MUSIC_XFADE,
   linesFromWords, lineText, setClipWords, setLineText, setLineOn, addLine, clipWordsForRender, subtitleAt, snapDuration, fmtTime,
 };

@@ -4,6 +4,16 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 
+/**
+ * Lit la sortie du moteur en UTF-8 sans casser les lettres accentuées (Sky 30/11 : « des losanges sur certains
+ * sous-titres »). Les longues réponses (sous-titres) arrivent en plusieurs morceaux : un « é » coupé entre deux
+ * morceaux devenait « �� ». Le décodeur garde la moitié de lettre en attendant la suite.
+ */
+function utf8Reader() {
+  const dec = new (require('node:string_decoder').StringDecoder)('utf8');
+  return (chunk) => (typeof chunk === 'string' ? chunk : dec.write(chunk));
+}
+
 function engineCommand({ packaged, resourcesPath, devEngineDir }) {
   if (packaged) {
     return { cmd: path.join(resourcesPath, 'engine', 'sklip-engine.exe'), args: [], cwd: undefined };
@@ -34,8 +44,10 @@ function runEngine(location, command, params = {}, onProgress, onSpawn) {
     let buffer = '';
     let result = null;
     let error = null;
+    const out = utf8Reader();
+    const errText = utf8Reader();
     child.stdout.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
+      buffer += out(chunk);
       let i;
       while ((i = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, i).trim();
@@ -49,7 +61,7 @@ function runEngine(location, command, params = {}, onProgress, onSpawn) {
       }
     });
     let stderr = '';
-    child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+    child.stderr.on('data', (c) => { stderr += errText(c); });
     child.on('error', reject);
     child.on('close', (code) => {
       if (error) reject(error);
@@ -82,8 +94,10 @@ function createWorker(location, { spawnFn = spawn, log = () => {}, idleMs = 5 * 
     const c = spawnFn(cmd, [...args, 'serve'], { cwd, env, windowsHide: true });
     try { require('node:os').setPriority(c.pid, 10); } catch { /* pas bloquant */ }
     let buffer = '';
+    const out = utf8Reader();
+    const errText = utf8Reader();
     c.stdout.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
+      buffer += out(chunk);
       let i;
       while ((i = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, i).trim();
@@ -98,7 +112,7 @@ function createWorker(location, { spawnFn = spawn, log = () => {}, idleMs = 5 * 
       }
     });
     let stderr = '';
-    c.stderr.on('data', (d) => { stderr = (stderr + d.toString('utf8')).slice(-2000); });
+    c.stderr.on('data', (d) => { stderr = (stderr + errText(d)).slice(-2000); });
     const fail = (why) => {
       if (child === c) child = null;
       for (const [id, job] of pending) { if (job.child !== c) continue; pending.delete(id); job.reject(new Error(`Moteur Sklip : ${why} ${stderr.slice(-300)}`)); }
@@ -123,4 +137,5 @@ function createWorker(location, { spawnFn = spawn, log = () => {}, idleMs = 5 * 
   return api;
 }
 
-module.exports = { runEngine, engineCommand, createWorker };
+module.exports = {
+  utf8Reader, runEngine, engineCommand, createWorker };

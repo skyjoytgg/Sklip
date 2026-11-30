@@ -51,4 +51,21 @@ function launchCommand(link, url) {
   return { file: link.target, args: [...args, `--app-launch-url-for-shortcuts-menu-item=${url}`] };
 }
 
-module.exports = { SITES, startMenuLinks, pickShortcut, splitArgs, launchCommand };
+/**
+ * CapCut pour PC (Sky 30/11 : « à l'export, mettre sur CapCut en ouvrant l'appli du PC si elle est installée »).
+ * Installé dans %LOCALAPPDATA%\CapCut\Apps\CapCut.exe (le lanceur, qui ouvre la dernière version), sinon on
+ * suit le raccourci « CapCut » du menu Démarrer. CapCut n'accepte pas de vidéo en argument : Sklip l'ouvre et
+ * montre la vidéo, qu'on glisse dans CapCut.
+ */
+function capcutExe({ localAppData, links = [], readLink = () => null, exists = fs.existsSync }) {
+  const direct = localAppData && path.join(localAppData, 'CapCut', 'Apps', 'CapCut.exe');
+  if (direct && exists(direct)) return direct;
+  const lnk = links.find((l) => /^capcut$/i.test(path.basename(l, path.extname(l))));
+  if (!lnk) return null;
+  try {
+    const t = (readLink(lnk) || {}).target;
+    return t && /capcut[^\\/]*\.exe$/i.test(t) && exists(t) ? t : null;
+  } catch { return null; }
+}
+
+module.exports = { SITES, startMenuLinks, pickShortcut, splitArgs, launchCommand, capcutExe };
