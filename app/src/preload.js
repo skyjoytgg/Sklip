@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('sklip', {
   appVersion: () => ipcRenderer.invoke('app:version'),
   updateState: () => ipcRenderer.invoke('update:state'),
   updateInstall: () => ipcRenderer.invoke('update:install'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
   onUpdateState: on('update:state'),
   analysisCancel: () => ipcRenderer.invoke('analysis:cancel'),
   analysisResume: () => ipcRenderer.invoke('analysis:resume'),

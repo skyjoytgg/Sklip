@@ -224,6 +224,11 @@ def _plan(duration, cache, partial_scans, capture, known_tracks, chat, agents_di
 def _analyze(video, root, title, themes, target, extra_moments, extra_stats, folder, scan, hud, capture,
              partial_scans, record_started_at, segments, chat, agents_dir, known_tracks, cache, duration, stages):
     step = stages.start
+    # Points de sauvegarde : étape en cours, essais, étapes sautées ; transcriptions gardées passage par passage.
+    from . import __version__
+    from .checkpoint import Checkpoint, TranscriptCache
+    ck = Checkpoint(cache, os.environ.get("SKLIP_VERSION") or __version__)   # version de l'appli
+    heard = TranscriptCache(cache)
 
     # Lus pendant que l'image est analysée (la carte graphique la décode, le processeur a de la place) :
     # le bandeau du haut (score, joueurs en vie) et les fins de partie (VICTOIRE / DÉFAITE / RR).
@@ -237,13 +242,15 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
     # Webcam (a besoin du score : attend le bandeau) et voix du streamer : sur le processeur, pendant que la carte
     # graphique lit l'image.
     hud_ready = (lambda: hud) if hud is not None else hud_job.result
-    cam_job = pool.submit(_find_cam, video, cache, duration, hud_ready)
-    listen_job = pool.submit(_listen, video, cache, capture, known_tracks)
+    # Une étape qui a déjà bloqué n'est même pas lancée (elle serait sautée plus bas).
+    cam_job = None if ck.should_skip("cam") else pool.submit(_find_cam, video, cache, duration, hud_ready)
+    listen_job = None if ck.should_skip("voice") else pool.submit(_listen, video, cache, capture, known_tracks)
 
     # 1. L'image : emblème de kill + mode spectateur (le plus long, gardé en cache).
     scan_file = os.path.join(cache, "scan.npz")
     if scan is None and os.path.exists(scan_file):
         scan = Scan.load(scan_file)
+    ck.mark("image")
     if scan is None and partial_scans:
         # Analyse pendant le live : la plus grande partie est déjà mesurée, on ne lit que la fin.
         done = Scan.concat([Scan.load(p) for p in partial_scans if os.path.exists(p)])
@@ -263,50 +270,44 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
         shutil.rmtree(os.path.join(cache, "scan-parts"), ignore_errors=True)   # scan.npz complet : plus utiles
     # Les kills (relecture fine, menu d'achat, couteau) et le pseudo du streamer : en parallèle de la suite.
     kills_job = pool.submit(_kill_events, video, scan, cache)
+    ck.end("image")
 
     # 2. Le bandeau du haut : score (rounds, parties) et joueurs en vie (clutchs), lu en même temps que l'image.
     step("hud", "Lecture du score et des joueurs en vie")
+    ck.mark("hud")
     if hud_job is not None:
         hud = hud_job.result()
         hud.save(hud_file)
+    ck.end("hud")
     # Bannières de fin de round (« CLUTCH »…) : lues elles aussi en parallèle (~2 min pour 130 rounds).
-    ceremony_job = pool.submit(_ceremonies, video, cache, rounds_from_scores(hud.t, hud.scores))
+    ceremony_job = None if ck.should_skip("ceremony") else pool.submit(
+        _ceremonies, video, cache, rounds_from_scores(hud.t, hud.scores))
     # Qui joue quel agent dans chaque partie (portrait + pseudo dans le fil des kills) : pour l'éditeur.
-    roster_job = pool.submit(_roster, video, cache, rounds_from_scores(hud.t, hud.scores),
-                             [e.t for e in find_kills(scan)], agents_dir)
+    roster_job = None if ck.should_skip("roster") else pool.submit(
+        _roster, video, cache, rounds_from_scores(hud.t, hud.scores), [e.t for e in find_kills(scan)], agents_dir)
 
     # 2 bis / 3. Webcam, pistes audio calées et voix du streamer : lancées dès le début, en même temps que
     # l'image (optimisation du 29/11 : avant, ~10 min d'attente après l'image sur un live de 3 h 20).
     step("cam", "Recherche de la webcam")
-    try:
-        cam = cam_job.result()
-    except Exception:
-        cam = None
+    cam = ck.run("cam", cam_job.result if cam_job else (lambda: None), None)
     step("voice", "Écoute de ta voix, des rires et des cris")
-    tracks, vocal, speech = listen_job.result()
+    # Sans cette étape : pas de rires / cris, et le son du stream à l'export (pas les pistes séparées).
+    tracks, vocal, speech = ck.run("voice", listen_job.result if listen_job else (lambda: ({}, [], [])), ({}, [], []))
 
     # 3 ter. Fins de partie : lancées en même temps que le score / la webcam / la voix (voir plus haut), attendues ici.
     step("moments", "Recherche des victoires, défaites et RR")
-    try:
-        endgames = endgame_job.result()
-    except Exception:
-        endgames = []
     rounds = rounds_from_scores(hud.t, hud.scores)
-    endgames = _rescue_endgames(video, cache, hud, rounds, endgames)
+    endgames = ck.run("endgame", lambda: _rescue_endgames(video, cache, hud, rounds, endgame_job.result()), [])
     stages.sub(0.3, "Choix des meilleurs moments")
+    ck.mark("kills")
     events, knives, player = kills_job.result()
+    ck.end("kills")
     pool.shutdown(wait=False)
     kill_times = [round(e.t, 2) for e in events if not e.spectating]
     deaths = [round(d, 2) for d in find_deaths(scan)]
     is_alive = alive_checker(scan)
-    try:
-        ceremonies = ceremony_job.result()
-    except Exception:
-        ceremonies = None
-    try:
-        roster = roster_job.result()
-    except Exception:
-        roster = None
+    ceremonies = ck.run("ceremony", ceremony_job.result if ceremony_job else (lambda: None), None)
+    roster = ck.run("roster", roster_job.result if roster_job else (lambda: None), None)
     from .ceremony import apply_ceremonies, ceremony_moments
     clutches = apply_ceremonies(find_clutches(hud, rounds, kill_times, is_alive), ceremonies, rounds, hud, is_alive,
                                 player)
@@ -360,9 +361,9 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
     stages.replan(dict(_plan(duration, cache, partial_scans, capture, known_tracks, chat, agents_dir,
                              clip_seconds=sum(seen.values()))[7:]))
     # Chat écrit du jeu (alliés / ennemis) : lu maintenant pour tous les clips proposés, l'éditeur n'attend plus.
-    game_chat = {"spans": [], "messages": []}
     chat_file = os.path.join(cache, "gamechat.json")
-    try:
+
+    def read_game_chat():
         from .gamechat import chat_for_clips
         cached = None
         if os.path.exists(chat_file):
@@ -370,11 +371,12 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
                 cached = json.load(f)
         in_game = [c for th in clips for c in clips[th]]       # hors jeu : rien à lire, vite passé
         step("gamechat", "Lecture du chat du jeu")
-        game_chat = chat_for_clips(video, in_game, cached, progress=stages.sub)
+        out = chat_for_clips(video, in_game, cached, progress=stages.sub)
         with open(chat_file, "w", encoding="utf-8") as f:
-            json.dump(game_chat, f, ensure_ascii=False)
-    except Exception:
-        pass                                   # sans lecture de texte (autre Windows) : l'éditeur fera sans
+            json.dump(out, f, ensure_ascii=False)
+        return out
+    # Sans lecture de texte (autre Windows) ou si elle plante : l'éditeur fera sans.
+    game_chat = ck.run("gamechat", read_game_chat, {"spans": [], "messages": []})
     # Passages (Valorant, Just Chatting…) : chaque clip prend la mise en page et la webcam de son passage.
     for th in clips:
         assign_layouts(clips[th], segments, hud_segs, cam)
@@ -391,8 +393,8 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
             return [{"start": s0 + off + w.start, "end": s0 + off + w.end, "text": w.text}
                     for w in transcribe(src, s0, b - off)]
         step("chatread", "Messages du chat lus à voix haute")
-        attach_chat([c for th in clips for c in clips[th]], chat, words_of,
-                    progress=stages.sub)
+        ck.run("chatread", lambda: attach_chat([c for th in clips for c in clips[th]], chat, heard.wrap("mic", words_of),
+                                               progress=stages.sub))
     # Vocal du jeu : quel coéquipier parle (icône de son agent en bas à gauche) et ce qu'il dit (piste du jeu).
     # Répliques proposées dans l'éditeur (agent en grand + texte façon BD), pas affichées d'office.
     if agents_dir:
@@ -408,8 +410,9 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
         game_clips = [c for th in clips for c in clips[th]]
         from .voicechat import own_agents
         step("vocal", "Vocal du jeu : qui parle")
-        attach_voices(game_clips, video, agents_dir, game_words, speech=speech if tracks.get("mic") else None,
-                      progress=stages.sub, own=own_agents(roster, player))
+        ck.run("vocal", lambda: attach_voices(game_clips, video, agents_dir, heard.wrap("game", game_words),
+                                              speech=speech if tracks.get("mic") else None,
+                                              progress=stages.sub, own=own_agents(roster, player)))
     # Discord : les phrases des potes sont proposées, le streamer choisit l'agent qui les dit (pas d'icône à lire).
     discord_track = tracks.get("discord")
     if discord_track:
@@ -422,14 +425,13 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
             return [{"start": s0 + off + w.start, "end": s0 + off + w.end, "text": w.text}
                     for w in _trd(discord_track["path"], s0, b - off)]
         step("discord", "Discord : ce que disent tes potes")
-        attach_discord([c for th in clips for c in clips[th]], discord_words,
-                       progress=stages.sub)
+        ck.run("discord", lambda: attach_discord([c for th in clips for c in clips[th]], heard.wrap("discord", discord_words),
+                                                 progress=stages.sub))
     # « Cam en grand » : centrée sur le visage du streamer (ce qui bouge dans la webcam).
     from .camfocus import add_focus
     step("focus", "Cadrage des clips webcam")
     focus_cache: dict = {}                         # un clip présent dans deux thèmes n'est regardé qu'une fois
-    for th in clips:
-        add_focus(video, clips[th], cam, focus_cache)
+    ck.run("focus", lambda: [add_focus(video, clips[th], cam, focus_cache) for th in clips])
     if segments:
         for s in segments:
             if not s.get("game"):
@@ -455,12 +457,15 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
         "segments": segs_out,                 # passages : jeu / catégorie, scène OBS, webcam
         # Heure (secondes depuis 1970) du début de l'enregistrement : sert à retrouver le même instant chez un pote.
         "record_started_at": record_started_at or (capture or {}).get("record_started_at"),
+        # Étapes sautées par le filet de sécurité (elles plantaient) : [{step, label, reason}], dit dans l'appli.
+        "skipped_steps": ck.skipped(),
     }
     with open(os.path.join(folder, "session.json"), "w", encoding="utf-8") as f:
         json.dump(session, f, ensure_ascii=False, indent=1)
     with open(os.path.join(folder, "stats.json"), "w", encoding="utf-8") as f:
         json.dump({"title": title, "stats": stats}, f, ensure_ascii=False, indent=1)
     write_stats_html(folder, title, stats, [m.to_dict() for m in moments if m.type != "kill"])
+    ck.finish()
     stages.finish()
     return session
 

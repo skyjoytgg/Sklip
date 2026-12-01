@@ -11,7 +11,7 @@ if exist .venv\Scripts\python.exe (
   python -m pip install -r requirements.txt pyinstaller || exit /b 1
   set PY=python
 )
-%PY% -m PyInstaller --noconfirm --onedir --console --name sklip-engine ^
+%PY% -m PyInstaller --noconfirm --onedir --console --python-option "X utf8" --name sklip-engine ^
   --add-data "sklip_engine\fonts;sklip_engine\fonts" ^
   --add-data "sklip_engine\assets;sklip_engine\assets" ^
   --collect-all faster_whisper --collect-all ctranslate2 --collect-all winrt ^

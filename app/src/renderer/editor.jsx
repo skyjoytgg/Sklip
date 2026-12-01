@@ -21,7 +21,7 @@ const mainMoment = (clip) => [...(clip.moments || [])].sort((a, b) => (b.score |
 
 function initProject(session) {
   // Montage déjà retouché (sauvegardé dans le dossier du stream) : on le reprend tel quel.
-  if (session.project && session.project.clips) return M.attachReactions({ ...M.createProject({}), ...session.project }, session.reactions);
+  if (session.project && session.project.clips) return M.attachReactions(M.dropBrokenSubs({ ...M.createProject({}), ...session.project }), session.reactions);
   const clips = session.clips.map((c) => ({
     ...c, moments: session.moments.filter((m) => m.t >= c.start && m.t <= c.end),
   }));
@@ -314,10 +314,11 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
   // Débuts des clips suivants : préparés à l'avance, pour couper sans temps de chargement (teaser surtout).
   const upcoming = project.clips.slice(player.idx + 1, player.idx + 3).map((c) => c.start);
   const vertical = project.fmt === '9x16';
-  const layout = clip ? clip.layout : 'cam_top';
   const mm = clip && mainMoment(clip);
   const showText = project.texts.enabled && mm;
   const theCam = clip ? M.clipCam(clip, cam, camManual) : cam;
+  // Sans webcam, pas de case « CAM » vide : le jeu prend tout l'écran (comme à l'export).
+  const layout = clip ? M.shownLayout(clip, cam, camManual) : (cam ? 'cam_top' : 'game_only');
   const camBox = videoSrc && theCam && clip
     ? <CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} boxRatio={1080 / 640} />
     : <div className="pv-cam">CAM</div>;
@@ -858,7 +859,7 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
           const img = chatBubbleImage(b, M.chatWidth(project.fmt));
           const file = await api.saveSticker(session.stream.folder, `chat_${c.id}_${k}`, img.url);
           if (!file) continue;
-          const pl = M.chatPlacement(project.fmt, c.layout, img.h);
+          const pl = M.chatPlacement(project.fmt, M.shownLayout(c, cam, ['manual', 'project'].includes(camSource)), img.h);
           (stickers[c.id] = stickers[c.id] || []).push({ file, start: Math.max(0, b.start - c.start), end: Math.min(c.end, b.end) - c.start,
             x: pl.x, y: pl.y, w: pl.w, anim: 'fade' });
         }
@@ -871,7 +872,7 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
           if (shown.end <= shown.start) continue;
           const portrait = await api.agentPortrait(v.agent).catch(() => null);
           const ratio = portrait && portrait.width ? portrait.height / portrait.width : 1.6;
-          const pl = M.voicePlacement(project.fmt, c.layout, ratio);
+          const pl = M.voicePlacement(project.fmt, M.shownLayout(c, cam, ['manual', 'project'].includes(camSource)), ratio);
           const txt = voiceTextImage(v.text, pl.text.w);
           const txtFile = await api.saveSticker(session.stream.folder, `voice_${c.id}_${k}`, txt.url);
           const at = { start: shown.start - c.start, end: shown.end - c.start };

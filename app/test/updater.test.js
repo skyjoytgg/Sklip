@@ -51,3 +51,17 @@ test('mise à jour : hors ligne, Sklip continue sans rien afficher', async () =>
   u.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'));
   assert.strictEqual(up.state().status, 'idle');
 });
+
+test('bouton « Rechercher une mise à jour » : dit si on est à jour, si elle arrive, ou pas d’internet', async () => {
+  const u = fake();
+  const up = createUpdater({ autoUpdater: u, log, onChange() {}, setTimer() {} });
+  u.checkForUpdates = async () => { u.emit('update-not-available', {}); };
+  assert.deepStrictEqual(await up.checkNow(), { result: 'latest' });
+  u.checkForUpdates = async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); };
+  assert.strictEqual((await up.checkNow()).result, 'offline');
+  u.checkForUpdates = async () => { u.emit('update-available', { version: '0.1.23' }); };
+  assert.deepStrictEqual(await up.checkNow(), { result: 'downloading', version: '0.1.23' });
+  assert.strictEqual(u.checks || 0, 0);
+  u.emit('update-downloaded', { version: '0.1.23' });
+  assert.deepStrictEqual(await up.checkNow(), { result: 'ready', version: '0.1.23' });
+});

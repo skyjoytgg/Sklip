@@ -12,6 +12,21 @@ import sys
 import traceback
 from pathlib import Path
 
+
+def _utf8_stdio():
+    """Échanges avec l'appli toujours en UTF-8. L'exe de l'installeur (PyInstaller) ignore PYTHONIOENCODING et
+    parlait en cp1252 : chaque « é » arrivait en « � » dans l'appli (sous-titres « REP�R� » chez une pote, 01/12)."""
+    for name, errors in (("stdin", "replace"), ("stdout", "replace"), ("stderr", "backslashreplace")):
+        s = getattr(sys, name, None)
+        if s is not None and hasattr(s, "reconfigure"):
+            try:
+                s.reconfigure(encoding="utf-8", errors=errors)
+            except Exception:  # pas bloquant
+                pass
+
+
+_utf8_stdio()
+
 from . import __version__
 from .moments import Moment, THEMES
 from .selection import select_clips

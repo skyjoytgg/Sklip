@@ -28,6 +28,8 @@ const { Markers } = require('./markers');
 const { LiveAnalyzer } = require('./live-analysis');
 const { FriendService, PRESENCE_EVERY } = require('./friends');
 const { RelayBox } = require('./relay');
+const steps = require('./analysis-steps');
+const { recoverRec } = require('./recover-live');
 const { LiveJournal, captureEvent } = require('./live-journal');
 const lives = require('./lives');
 const { readCam, readScenes, READ_ZONES } = require('./obs-scenes');
@@ -225,6 +227,7 @@ function runAnalysis(video, rec = {}) {
 
 async function runAnalysisNow(video, rec = {}) {
   if (quitting) throw new Error('Sklip se ferme');
+  let keepPending = false;
   const s = settings.get();
   const tw = rec.start ? pipeline.pickTwitchData(pipeline.readPendingTwitch(pendingDir()), rec.start, rec.stop || Date.now()) : null;
   const extras = pipeline.twitchExtras(tw, rec.start);
@@ -255,6 +258,12 @@ async function runAnalysisNow(video, rec = {}) {
     settings.update({ lastSessionFolder: session.folder });
     if (friendService && rec.start) friendService.requestForSession(session).catch((e) => log.warn('Amis :', e));
     log.info(`Analyse terminée : ${session.moments.length} moments → ${session.folder}`);
+    if (session.skipped_steps && session.skipped_steps.length) {
+      // Filet de sécurité : des étapes facultatives plantaient, l'analyse a fini sans elles.
+      const txt = steps.skippedText(session.skipped_steps);
+      log.warn(`Analyse : étapes sautées : ${txt}`);
+      jadd('analysis', 'Analyse finie sans certaines étapes', { detail: `${txt}. Envoie le rapport à Sky pour qu'il corrige.`, level: 'error' });
+    }
     if (rec.start) {
       const nClips = Object.values(session.clips || {}).reduce((n, c) => n + c.length, 0);
       jadd('analysis', `Analyse terminée : ${session.moments.length} moments, ${nClips} clips`,
@@ -278,9 +287,16 @@ async function runAnalysisNow(video, rec = {}) {
       throw new Error('Analyse annulée');
     }
     if (rec.start && !quitting) jadd('analysis', "L'analyse a échoué", { detail: String((e && e.message) || e), level: 'error' });
+    // Échec : l'analyse reste proposée (« Relancer »), avec tout ce qui venait du live (chat Twitch, marqueurs,
+    // pistes audio) — avant, ces infos étaient oubliées et une nouvelle analyse repartait de la vidéo seule.
+    if (!quitting) {
+      keepPending = true;
+      const p = pending.read();
+      if (p) interrupted = { ...p, failed: String((e && e.message) || e).slice(0, 300), stoppedAt: steps.stoppedAt(p.folder) };
+    }
     throw e;
   } finally {
-    if (!quitting) pending.clear();
+    if (!quitting && !keepPending) pending.clear();
     cancelling = false;
     analysisRunning = null;
     pushAnalysisState();
@@ -674,8 +690,10 @@ app.whenReady().then(() => {
   cleanupCaptures();
   startFriends();
   log.info(`Démarrage de Sklip ${app.getVersion()}`);
+  process.env.SKLIP_VERSION = app.getVersion();   // pour le moteur : nouvelle version → les étapes sautées sont réessayées
   interrupted = pending.read();
-  if (interrupted) log.info(`Analyse interrompue trouvée : ${interrupted.title || interrupted.video}`);
+  if (interrupted) interrupted.stoppedAt = steps.stoppedAt(interrupted.folder);   // étape où elle s'est arrêtée
+  if (interrupted) log.info(`Analyse interrompue trouvée : ${interrupted.title || interrupted.video}${interrupted.stoppedAt ? ` (arrêtée à : ${interrupted.stoppedAt.label}, essai ${interrupted.stoppedAt.tries})` : ""}`);
   process.on('uncaughtException', (e) => log.error('Erreur non gérée :', e));
   process.on('unhandledRejection', (e) => log.error('Promesse rejetée :', e));
 
@@ -875,7 +893,13 @@ app.whenReady().then(() => {
     }
     try { return `data:image/jpeg;base64,${fs.readFileSync(out).toString('base64')}`; } catch { return null; }
   });
-  ipcMain.handle('analysis:start', (_e, video) => runAnalysis(video));
+  ipcMain.handle('analysis:start', (_e, video) => {
+    // Enregistrement OBS fait par Sklip (analyse de fin de live ratée…) : chat Twitch, raids, marqueurs et pistes
+    // audio du live sont retrouvés, comme si l'analyse partait de la fin du live.
+    const rec = recoverRec(video, { dataDir: app.getPath('userData'), captureDirs: libraryRoots().map((r) => path.join(r, 'Captures')) });
+    if (rec) log.info(`Live retrouvé pour ${path.basename(video)} : ${rec.markers.length} marqueur(s), pistes audio ${rec.capture ? 'oui' : 'non'}`);
+    return runAnalysis(video, rec || {});
+  });
   ipcMain.handle('analysis:again', (_e, folder) => {
     if (!inLibrary(folder)) throw new Error('Dossier hors de la bibliothèque Sklip');
     return reanalyze(folder);
@@ -902,7 +926,8 @@ app.whenReady().then(() => {
   ipcMain.handle('analysis:dropInterrupted', () => {
     const p = interrupted;
     interrupted = null;
-    pending.clear();
+    // Pas pendant une autre analyse : c'est alors elle qui est notée (au cas où Sklip planterait).
+    if (!analysisRunning) pending.clear();
     // Abandon : le dossier commencé (sans session.json) est retiré ; une réanalyse garde son live intact.
     if (p && p.kind === 'video' && p.folder && inLibrary(p.folder) && !fs.existsSync(path.join(p.folder, 'session.json'))) {
       try { fs.rmSync(p.folder, { recursive: true, force: true }); } catch (e) { log.warn('Analyse abandonnée :', e); }
@@ -913,6 +938,7 @@ app.whenReady().then(() => {
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('update:state', () => (updater ? updater.state() : { status: 'idle' }));
   ipcMain.handle('update:install', () => (updater ? updater.install() : false));
+  ipcMain.handle('update:check', () => (updater ? updater.checkNow() : { result: 'offline', error: 'pas disponible' }));
   ipcMain.handle('project:save', (_e, folder, theme, project) => {
     if (!folder || !fs.existsSync(path.join(folder, 'session.json')) || !/^[\w-]+$/.test(theme)) return false;
     fs.writeFileSync(path.join(folder, `montage-${theme}.json`), JSON.stringify(project));

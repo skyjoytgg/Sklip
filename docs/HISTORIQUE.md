@@ -1003,3 +1003,42 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
    chaque étape de l'analyse (et les pauses pendant l'enregistrement) est maintenant écrite dans le journal, le
    prochain rapport dira où ça bloque. (« Une analyse est déjà en cours » à la fin du live : déjà réglé par la file
    d'attente depuis la v0.1.15 ; il était en v0.1.14.)
+10. **« 🔄 Rechercher une mise à jour »** (Sky : « ajouter un bouton recherche de mise à jour ») : à côté de la version
+    sur l'accueil et dans Réglages → Mise à jour. Demande à GitHub tout de suite (au lieu d'attendre la recherche
+    toutes les 2 h) et répond : « Tu as la dernière version », « v… trouvée, elle se télécharge », « prête : clique sur
+    Mettre à jour » ou « impossible de joindre GitHub ». (updater.checkNow, IPC update:check.)
+11. **Points de sauvegarde de l'analyse** (Sky : « si la première analyse bug, qu'elle sache où ça s'est arrêté et
+    garde en mémoire ce qu'elle a déjà analysé » → « ajouter 1, 2 et 3 ») — `engine/sklip_engine/checkpoint.py` :
+    - `.sklip/etapes.json` : étape en cours + essais de chaque étape. Accueil : « Arrêtée à l'étape : Vocal du jeu
+      (2e essai) » sur le bandeau « Analyse interrompue » (app `analysis-steps.js`), et dans le journal Sklip.
+    - Filet de sécurité : une étape facultative (webcam, voix, fins de partie, bannières, agents, chat du jeu, chat lu
+      à voix haute, vocal, Discord, cadrage) bloquée 2 fois est sautée à la reprise ; une étape qui lève une erreur
+      est sautée tout de suite (erreur notée). L'analyse finit sans elle : `session.skipped_steps`, ligne rouge
+      « Analyse finie sans certaines étapes » dans le journal (avec le bouton du rapport). Image, score et kills : jamais
+      sautés. Nouvelle version de Sklip (SKLIP_VERSION) : tout est réessayé.
+    - `.sklip/transcriptions.json` : ce que Whisper a entendu, passage par passage (micro, jeu, Discord) : une étape
+      longue reprend où elle en était.
+12. **Analyse échouée : rien du live n'est perdu** (Sky : « si ma pote fait la maj et réanalyse, elle aura quand même
+    tous les moments, y compris l'interaction avec le chat Twitch ? ») — avant, un échec de l'analyse de fin de live
+    oubliait ce qui venait du live, et « Analyser une vidéo » repartait de la vidéo seule (sans chat, raids,
+    marqueurs ni pistes audio séparées).
+    - L'échec reste proposé sur l'Accueil : bandeau « Analyse échouée » avec l'erreur et « Relancer l'analyse »
+      (reprend avec les points de sauvegarde et tout le live).
+    - « Analyser une vidéo » sur un enregistrement OBS fait par Sklip retrouve tout seul le live (app
+      `recover-live.js`) : heures de `recordings.json` → chat/raids/viewers Twitch (`pending/twitch-*.json`),
+      marqueurs du journal, pistes audio de `captures/` (dossier le plus proche du début ; gardées 7 jours).
+      Vérifié sur le live de Sky du 29/11 : 4 pistes + données Twitch retrouvées.
+
+## 01/12/2026
+
+1. **Accents cassés « REP�R� » chez une pote (WhiteColors_)** — l'exe du moteur (PyInstaller) ignore
+   PYTHONIOENCODING : il parlait à l'appli en cp1252. Chaque « é » sorti du moteur arrivait en « � » (sous-titres),
+   et ce que l'appli lui envoyait était mal lu (chat Twitch, titres, chemins avec accents). Vérifié avec un mini exe
+   PyInstaller. Corrigé deux fois : `_utf8_stdio()` en tête de `__main__.py` + option `--python-option "X utf8"` dans
+   `engine/build.bat`. Test `test_stdio_utf8.py` (échoue sans la correction). Les sous-titres déjà enregistrés
+   avec « � » sont regénérés à l'ouverture du montage (`dropBrokenSubs`). Chez Sky (lancé en dev avec
+   PYTHONIOENCODING), rien n'était visible.
+2. **9:16 sans webcam** (« quand j'active pas la cam, on voit rien, c'est pas complet l'écran » ; Sky : « si la cam
+   est désactivée, que l'emplacement reste sur le jeu mais en grand ») — l'export mettait déjà le jeu en plein
+   écran, mais l'aperçu de l'éditeur gardait une case « CAM » vide. `shownLayout()` : sans webcam, l'aperçu, les
+   bulles du chat et les répliques sont placés comme « Jeu seul ».

@@ -48,6 +48,28 @@ function UpdateButton({ analysis = {} }) {
     </button>);
 }
 
+/** « 🔄 Rechercher une mise à jour » (Sky 30/11) : demande à GitHub tout de suite, au lieu d'attendre 2 h. */
+function UpdateCheck({ compact }) {
+  const [st, setSt] = useState({ status: 'idle' });
+  const look = async () => {
+    setSt({ status: 'checking' });
+    const r = await (api.updateCheck ? api.updateCheck() : Promise.resolve({ result: 'offline' })).catch(() => ({ result: 'offline' }));
+    setSt({ status: r.result, version: r.version });
+  };
+  const msg = {
+    checking: 'Recherche…',
+    latest: '✓ Tu as la dernière version.',
+    downloading: `Nouvelle version v${st.version} trouvée : elle se télécharge. Le bouton « Mettre à jour » apparaîtra à gauche.`,
+    ready: `v${st.version} est prête : clique sur « ⬆️ Mettre à jour » en bas à gauche.`,
+    offline: 'Impossible de joindre GitHub (internet ?). Réessaie dans un moment.',
+  }[st.status];
+  return (
+    <span className="update-check">
+      <button className={compact ? 'link' : 'btn ghost sm'} disabled={st.status === 'checking'} onClick={look}>🔄 Rechercher une mise à jour</button>
+      {msg && <span className={'note' + (st.status === 'latest' ? ' bug-ok' : st.status === 'offline' ? ' bug-fail' : '')}>{msg}</span>}
+    </span>);
+}
+
 function Sidebar({ page, setPage, obs, analysis = {} }) {
   useTick(analysis.running);
   const [mk, setMk] = useState(null);
@@ -128,7 +150,7 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
   useTick(!!running);
   return (
     <>
-      <h1>Salut 👋{version && <span className="version-tag" title="Version de Sklip installée. Quand une nouvelle version est prête, le bouton « Mettre à jour » apparaît à gauche.">v{version}</span>}</h1>
+      <h1>Salut 👋{version && <span className="version-tag" title="Version de Sklip installée. Quand une nouvelle version est prête, le bouton « Mettre à jour » apparaît à gauche.">v{version}</span>}<UpdateCheck compact /></h1>
       <p className="sub">Sklip observe OBS sans jamais modifier tes réglages, et monte tes meilleurs moments.</p>
       <div className="cards">
         <div className="card"><h3>OBS</h3><div className="big">{obs.connected ? 'Connecté' : 'En attente'}</div>
@@ -153,10 +175,19 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
       <p className="note">Après un live, Sklip analyse tout seul ton enregistrement OBS (sauf en mode manuel). Une VOD Twitch téléchargée s'ouvre avec « Analyser une vidéo ».</p>
       {stopped && (
         <div className="card interrupted" style={{ marginTop: 20 }}>
-          <div><b>Analyse interrompue</b> — {stopped.title || 'ta vidéo'}</div>
-          <div className="note">Sklip a été fermé (ou s'est arrêté) pendant l'analyse. En la reprenant, ce qui est déjà fait n'est pas refait.</div>
+          <div><b>{stopped.failed ? 'Analyse échouée' : 'Analyse interrompue'}</b> — {stopped.title || 'ta vidéo'}</div>
+          <div className="note">{stopped.failed
+            ? <>Erreur : {stopped.failed}. En la relançant, ce qui est déjà fait n'est pas refait, et le chat Twitch, les marqueurs et les pistes audio du live sont gardés.</>
+            : "Sklip a été fermé (ou s'est arrêté) pendant l'analyse. En la reprenant, ce qui est déjà fait n'est pas refait."}</div>
+          {stopped.stoppedAt && (
+            <div className="note stopped-at">Arrêtée à l'étape : <b>{stopped.stoppedAt.label}</b>
+              {stopped.stoppedAt.tries > 1 ? ` (${stopped.stoppedAt.tries}e essai)` : ''}.{' '}
+              {stopped.stoppedAt.willSkip
+                ? 'Elle a déjà bloqué plusieurs fois : à la reprise, Sklip la saute et finit sans elle.'
+                : stopped.stoppedAt.tries > 1 ? 'Si ça bloque encore au même endroit, envoie le rapport à Sky.' : ''}
+            </div>)}
           <div className="row" style={{ marginTop: 10 }}>
-            <button className="btn" onClick={resume}>Reprendre l'analyse</button>
+            <button className="btn" onClick={resume}>{stopped.failed ? "Relancer l'analyse" : "Reprendre l'analyse"}</button>
             <button className="btn ghost" onClick={drop}>Abandonner</button>
           </div>
         </div>
@@ -303,6 +334,8 @@ function Reglages({ settings, setSettings }) {
       <h3>Test du PC</h3>
       <p className="note">Mesure si ton PC peut faire les clips pendant le live sans laguer. Le mieux : avec OBS et Valorant ouverts.</p>
       <PcTest settings={settings} setSettings={setSettings} compact />
+      <div className="field"><label>Mise à jour</label>
+        <div className="row"><UpdateCheck /></div></div>
       <div className="field"><label>Tutoriel</label>
         <div className="row">
           <button className="btn ghost sm" onClick={() => set({ firstRunDone: false, editorTourDone: false })}>Relancer le tuto</button>

@@ -88,3 +88,23 @@ def test_analyse_apres_live_reprend_les_morceaux(tmp_path):
     saved = Scan.load(os.path.join(s["folder"], ".sklip", "scan.npz"))
     assert saved.end == pytest.approx(60.0, abs=0.3)          # seuls les 10 dernières secondes ont été lues
     assert [m["type"] for m in s["moments"]] == ["kill"]
+
+
+def test_filet_de_securite_une_etape_qui_plante_n_arrete_pas_l_analyse(tmp_path, monkeypatch):
+    """Sky 30/11 : une étape facultative qui plante est sautée, l'analyse finit et dit ce qui manque."""
+    video = tmp_path / "rec.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=10:d=120",
+                    "-c:v", "libx264", "-preset", "ultrafast", str(video)], check=True)
+    t = np.arange(0, 120, 4.0)
+    hud = Hud(t, [0] * len(t), [0] * len(t), np.full(len(t), 5), np.full(len(t), 5))
+    import sklip_engine.camfocus as camfocus
+
+    def boom(*a, **k):
+        raise RuntimeError("cadrage impossible")
+    monkeypatch.setattr(camfocus, "add_focus", boom)
+    s = analyze_stream(str(video), str(tmp_path), "Live", ["kills"], 30, day="2026-11-30", scan=_fake_scan(), hud=hud)
+    assert len(s["clips"]["kills"]) == 1                            # les clips sont là quand même
+    assert [x["step"] for x in s["skipped_steps"]] == ["focus"]
+    assert "cadrage impossible" in s["skipped_steps"][0]["reason"]
+    etapes = json.load(open(os.path.join(s["folder"], ".sklip", "etapes.json"), encoding="utf-8"))
+    assert etapes["current"] is None

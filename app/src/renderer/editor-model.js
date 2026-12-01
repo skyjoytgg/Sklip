@@ -930,6 +930,18 @@ function clipCam(c, cam, camManual = false) {
   return c.layout === 'cam_full' || !camManual ? c.cam : cam;
 }
 
+/** Sous-titres abîmés par l'ancien moteur (accents en « � ») : à refaire (null = regénérés à l'ouverture). */
+function dropBrokenSubs(p) {
+  const broken = (c) => (c.subs || []).some((l) => (l.words || []).some((w) => String(w.text).includes('�')));
+  return p.clips.some(broken) ? { ...p, clips: p.clips.map((c) => (broken(c) ? { ...c, subs: null } : c)) } : p;
+}
+
+/** Disposition vraiment montrée : sans webcam (aucune ou désactivée), le jeu prend tout l'écran, comme à l'export. */
+function shownLayout(c, cam, camManual = false) {
+  const layout = (c && c.layout) || 'cam_top';
+  return layout !== 'game_only' && !clipCam(c || {}, cam, camManual) ? 'game_only' : layout;
+}
+
 function toRenderSpec(p, { video, output, cam, tracks, musicFile, musicStart, post, camManual = false, stickers = {}, musicTracks = [], speech = null, channel = null, faces = null }) {
   const bgm = p.bgm && p.bgm.on ? planMusic(musicTracks, exportDuration(p), p.bgm.seed) : [];
   const parts = p.youtube ? clipParts(p.clips) : [];
@@ -973,7 +985,7 @@ function fmtTime(s) {
 module.exports = {
   clipGame, teamOf, whoSays, mateText, rankTeam, discordGuess,
   TRACKS, TRACK_LABELS, DEFAULT_VOLUMES, LAYOUTS, MIN_CLIP,
-  clipCam, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
+  clipCam, shownLayout, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
   LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,

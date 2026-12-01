@@ -32,9 +32,31 @@ function createUpdater({ autoUpdater, log, onChange, every = EVERY_MS, setTimer 
     Promise.resolve().then(() => autoUpdater.checkForUpdates()).catch((e) => log.warn('Mise à jour :', e && e.message));
   };
 
+  /**
+   * Bouton « Rechercher une mise à jour » (Sky 30/11) : cherche tout de suite et dit ce qu'il en est :
+   * latest (déjà la dernière), downloading (trouvée, en téléchargement), ready (prête à installer), offline.
+   */
+  async function checkNow() {
+    if (state.status === 'ready' || state.status === 'downloading') return { result: state.status, version: state.version };
+    let failed = null;
+    const onError = (e) => { failed = e; };
+    autoUpdater.on('error', onError);
+    try {
+      await autoUpdater.checkForUpdates();
+    } catch (e) {
+      failed = e;
+    } finally {
+      if (autoUpdater.off) autoUpdater.off('error', onError); else autoUpdater.removeListener('error', onError);
+    }
+    if (state.status === 'ready' || state.status === 'downloading') return { result: state.status, version: state.version };
+    if (failed) return { result: 'offline', error: String((failed && failed.message) || failed) };
+    return { result: 'latest' };
+  }
+
   return {
     start() { check(); setTimer(check, every); },
     check,
+    checkNow,
     state: () => state,
     /** Redémarre Sklip sur la nouvelle version (installation silencieuse, puis relance). */
     install() {

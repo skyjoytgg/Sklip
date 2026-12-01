@@ -419,3 +419,19 @@ test('« Tous les clips du live » : durée auto, titre proposé', () => {
   const p = { clips: [{ start: 0, end: 10, moments: [{ type: 'ace', t: 5, meta: {} }] }], fmt: '9x16' };
   assert.match(M.suggestPost(p, { theme: 'tous' }).title, /Tous les moments du live/);
 });
+
+test('sans webcam, le jeu prend tout l\'écran (pas de case CAM vide)', () => {
+  const cam = { x: 0, y: 0, w: 0.3, h: 0.3 };
+  assert.strictEqual(m.shownLayout({ layout: 'cam_top' }, null), 'game_only');
+  assert.strictEqual(m.shownLayout({ layout: 'cam_full', cam }, null), 'game_only');
+  assert.strictEqual(m.shownLayout({ layout: 'cam_bottom' }, cam), 'cam_bottom');
+  assert.strictEqual(m.shownLayout({ layout: 'game_only' }, cam), 'game_only');
+});
+
+test('sous-titres aux accents cassés (ancien moteur) : regénérés', () => {
+  const bad = { id: 'a', subs: [{ start: 0, end: 1, words: [{ start: 0, end: 1, text: 'REP�R�' }] }] };
+  const ok = { id: 'b', subs: [{ start: 0, end: 1, words: [{ start: 0, end: 1, text: 'repéré' }] }] };
+  const p = m.dropBrokenSubs({ clips: [bad, ok] });
+  assert.strictEqual(p.clips[0].subs, null);
+  assert.strictEqual(p.clips[1].subs, ok.subs);
+});
