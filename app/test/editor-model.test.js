@@ -435,3 +435,23 @@ test('sous-titres aux accents cassés (ancien moteur) : regénérés', () => {
   assert.strictEqual(p.clips[0].subs, null);
   assert.strictEqual(p.clips[1].subs, ok.subs);
 });
+
+test('cases à cocher : décocher sort le clip de la timeline, recocher le remet à sa place avec ses réglages', () => {
+  const a = { type: 'kill', t: 100 }, b = { type: 'ace', t: 300 }, c = { type: 'clutch', t: 500 };
+  let p = m.createProject({ streamDuration: 1000 });
+  for (const x of [a, b, c]) p = m.addMoment(p, x);
+  const idB = m.clipOfMoment(p, b).id;
+  p = m.updateClip(p, idB, { layout: 'cam_bottom' });
+  p = m.toggleMoment(p, b, false);
+  assert.strictEqual(p.clips.length, 2);
+  assert.strictEqual(m.clipOfMoment(p, b), null);
+  p = m.toggleMoment(p, b, true);
+  assert.deepStrictEqual(p.clips.map((x) => x.moments[0].type), ['kill', 'ace', 'clutch']);
+  assert.strictEqual(p.clips[1].id, idB);
+  assert.strictEqual(p.clips[1].layout, 'cam_bottom');
+  assert.strictEqual(p.parked.length, 0);
+  // Jamais dans le montage : ajouté à la fin.
+  const d = { type: 'raid', t: 800 };
+  p = m.toggleMoment(p, d, true);
+  assert.strictEqual(p.clips[p.clips.length - 1].moments[0].type, 'raid');
+});

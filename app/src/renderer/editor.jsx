@@ -309,6 +309,46 @@ function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [
   );
 }
 
+/** Liste déroulante à côté de « Moments détectés » : cocher les types de moments à afficher (Sky 02/12). */
+function TypeFilter({ moments, off, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [open]);
+  const counts = new Map();
+  for (const m of moments) counts.set(m.type, (counts.get(m.type) || 0) + 1);
+  const types = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
+  const shown = types.filter((t) => !off.includes(t)).length;
+  if (types.length < 2) return null;
+  return (
+    <div className="tfilter" ref={ref}>
+      <button className={'btn ghost sm' + (shown < types.length ? ' on' : '')} onClick={() => setOpen(!open)}
+        title="Choisir les types de moments affichés dans la liste">
+        Types {shown < types.length ? `${shown}/${types.length}` : ''} ▾</button>
+      {open && (
+        <div className="tfilter-menu">
+          <div className="row nowrap tfilter-all">
+            <button className="link" onClick={() => onChange([])}>Tout cocher</button>
+            <button className="link" onClick={() => onChange(types)}>Tout décocher</button>
+          </div>
+          <div className="tfilter-list">
+            {types.map((t) => (
+              <label key={t} className="tfilter-item">
+                <input type="checkbox" className="mcheck" checked={!off.includes(t)}
+                  onChange={(e) => onChange(e.target.checked ? off.filter((x) => x !== t) : [...off, t])} />
+                <span className="mdot" style={{ background: info(t).color }} />
+                <span className="grow">{info(t).label}</span>
+                <span className="note">{counts.get(t)}</span>
+              </label>))}
+          </div>
+        </div>)}
+    </div>);
+}
+
 function Preview({ project, player, videoSrc, cam, camManual = false, portraits = {}, needPortrait = () => {} }) {
   const clip = project.clips[player.idx];
   // Débuts des clips suivants : préparés à l'avance, pour couper sans temps de chargement (teaser surtout).
@@ -966,12 +1006,18 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
         <div className="col-split" style={{ left: cols.left - 3 }} title="Glisse pour élargir" onPointerDown={(e) => startResize(e, 'left')} />
         <div className="col-split" style={{ right: cols.right - 3 }} title="Glisse pour élargir" onPointerDown={(e) => startResize(e, 'right')} />
         <section className="panel moments" data-tour="moments">
-          <h3>Moments détectés</h3>
+          <div className="moments-head">
+            <h3>Moments détectés</h3>
+            <TypeFilter moments={moments} off={project.typesOff || []}
+              onChange={(typesOff) => setProject({ ...project, typesOff })} />
+          </div>
           <div className="list">
             {moments.map((m, i) => {
               const used = M.isMomentUsed(project, m);
               const hidden = M.isMomentHidden(project, m);
+              const inTimeline = M.clipOfMoment(project, m);
               if (hidden && !showHidden) return null;
+              if ((project.typesOff || []).includes(m.type)) return null;
               const open = () => {
                 if (!used) { setPeek(peek === m ? null : m); return; }
                 // Déjà dans le montage : on y va directement.
@@ -980,23 +1026,29 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                 if (c) { setSelected(c.id); seekStream(c, Math.max(c.start, m.t - 2)); player.setPlaying(true); }
               };
               return (
-                <div key={i} className={'mrow clickable' + (used ? ' used' : '') + (hidden ? ' hidden' : '') + (peek === m ? ' peek' : '')}
+                <div key={i} className={'mrow clickable' + (inTimeline ? '' : ' off') + (hidden ? ' hidden' : '') + (peek === m ? ' peek' : '')}
                   title={used ? 'Voir ce moment dans le montage' : 'Voir ce moment (sans l\'ajouter)'} onClick={open}>
+                  {!hidden && (
+                    <input type="checkbox" className="mcheck" checked={!!inTimeline}
+                      title={inTimeline ? 'Décocher : enlever ce clip de la timeline (il revient tel quel si tu recoches)' : 'Cocher : mettre ce moment dans la timeline'}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        if (!on && inTimeline && selected === inTimeline.id) setSelected(null);
+                        const p = M.toggleMoment(project, m, on);
+                        setPeek(null); setProject(p);
+                        if (on) { const c = M.clipOfMoment(p, m); if (c) setSelected(c.id); }
+                      }} />)}
                   <span className="mdot" style={{ background: info(m.type).color }} />
                   <div className="grow">
                     <div>{momentLabel(m)}{m.meta?.count ? ` ×${m.meta.count}` : ''}{m.meta?.channel ? ` · ${m.meta.channel}` : ''}
                       {m.meta?.score ? ` ${m.meta.score}` : ''}</div>
                     <div className="note">{M.fmtTime(m.t)}</div>
                   </div>
-                  {used ? <span className="note">dans le montage</span> : hidden ? (
+                  {inTimeline ? null : hidden ? (
                     <button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); setProject(M.hideMoment(project, m, false)); }}>Remettre</button>
                   ) : (
                     <>
-                      <button className="btn ghost sm" onClick={(e) => {
-                        e.stopPropagation();
-                        const p = M.addMoment(project, m);
-                        setPeek(null); setProject(p); setSelected(p.clips[p.clips.length - 1].id);
-                      }}>+ Ajouter</button>
                       <button className="mhide" title="Retirer de la liste (je n'en veux pas)" onClick={(e) => {
                         e.stopPropagation();
                         if (peek === m) setPeek(null);

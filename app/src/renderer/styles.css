@@ -76,7 +76,8 @@ main.full { padding: 0; overflow: hidden; }
 .panel h3 { margin: 0 0 10px; font-size: 12px; color: var(--soft); text-transform: uppercase; letter-spacing: .6px; }
 .lbl { font-size: 12px; color: var(--muted); margin: 14px 0 6px; }
 .mrow { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 8px; }
-.mrow:hover { background: var(--panel); } .mrow.used { opacity: .55; }
+.mrow:hover { background: var(--panel); } .mrow.off { opacity: .6; }
+.mcheck { width: 16px; height: 16px; flex-shrink: 0; accent-color: #9146FF; cursor: pointer; margin: 0; }
 .mdot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 14px; min-height: 0; background: #08080b; }
 .preview { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; width: 100%; }
@@ -549,3 +550,16 @@ body.resizing { cursor: col-resize; user-select: none; }
 .update-check { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 h1 .update-check { margin-left: 12px; font-size: 13px; font-weight: 400; vertical-align: middle; }
 .stopped-at { margin-top: 6px; color: #fbbf24; }
+
+/* Filtre par type à côté de « Moments détectés » */
+.moments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.moments-head h3 { margin: 0; letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tfilter .btn { white-space: nowrap; padding: 2px 6px; font-size: 11px; }
+.tfilter { position: relative; }
+.tfilter .btn.on { border-color: #9146FF; color: #c9a8ff; }
+.tfilter-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; width: 230px; background: var(--panel-2);
+  border: 1px solid #ffffff22; border-radius: 10px; box-shadow: 0 10px 30px #000a; padding: 8px; }
+.tfilter-all { justify-content: space-between; padding: 2px 4px 8px; border-bottom: 1px solid #ffffff14; margin-bottom: 6px; }
+.tfilter-list { max-height: 280px; overflow-y: auto; }
+.tfilter-item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 6px; cursor: pointer; }
+.tfilter-item:hover { background: #ffffff0d; }

@@ -419,6 +419,30 @@ function removeClip(p, id) {
   return { ...p, clips: p.clips.filter((c) => c.id !== id) };
 }
 
+// ---------- Cases à cocher des moments (Sky 02/12 : « décocher ou cocher les clips pour qu'ils apparaissent
+// dans la timeline ») ----------
+/** Le clip du montage (hors teaser) qui contient ce moment. */
+const clipOfMoment = (p, m) => p.clips.find((c) => !c.teaser && m.t >= c.start && m.t <= c.end) || null;
+
+/**
+ * Coche (on) ou décoche un moment. Décoché : son clip sort de la timeline mais est mis de côté (p.parked) avec sa
+ * place et tous ses réglages ; recoché, il revient tel quel. Sinon (jamais dans le montage) : nouveau clip à la fin.
+ */
+function toggleMoment(p, m, on) {
+  const parked = p.parked || [];
+  if (!on) {
+    const c = clipOfMoment(p, m);
+    if (!c) return p;
+    return { ...removeClip(p, c.id), parked: [...parked.filter((x) => x.clip.id !== c.id), { clip: c, index: p.clips.indexOf(c) }] };
+  }
+  if (clipOfMoment(p, m)) return p;
+  const back = parked.find((x) => m.t >= x.clip.start && m.t <= x.clip.end);
+  if (!back) return addMoment(p, m);
+  const clips = p.clips.slice();
+  clips.splice(Math.min(back.index, clips.length), 0, back.clip);
+  return { ...p, clips, parked: parked.filter((x) => x !== back) };
+}
+
 // ---------- Moments retirés de la liste (le streamer n'en veut pas) ----------
 const momentKey = (m) => `${m.type}@${Math.round(m.t * 10) / 10}`;
 const isMomentHidden = (p, m) => (p.hiddenMoments || []).includes(momentKey(m));
@@ -985,7 +1009,7 @@ function fmtTime(s) {
 module.exports = {
   clipGame, teamOf, whoSays, mateText, rankTeam, discordGuess,
   TRACKS, TRACK_LABELS, DEFAULT_VOLUMES, LAYOUTS, MIN_CLIP,
-  clipCam, shownLayout, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
+  clipCam, shownLayout, clipOfMoment, toggleMoment, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
   LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,

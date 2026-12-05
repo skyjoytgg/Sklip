@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 
 export const EDITOR_TOUR = [
   { target: 'moments', title: 'Les moments détectés',
-    text: "Tout ce que Sklip a trouvé dans ton stream : kills, multi-kills, aces, clutchs, raids… Clique « + Ajouter » pour mettre un moment dans ton montage." },
+    text: "Tout ce que Sklip a trouvé dans ton stream : kills, multi-kills, aces, clutchs, raids… Coche un moment pour le mettre dans la timeline, décoche-le pour l’enlever (il revient tel quel si tu recoches)." },
   { target: 'moments', since: 3, title: 'Voir ou retirer un moment',
     text: "Clique sur un moment pour le regarder sans l'ajouter à ton montage. Le ✕ au bout de la ligne le retire de la liste si tu n'en veux pas (« Voir les moments retirés » pour le remettre)." },
   { target: 'moments', since: 6, title: 'Victoires, défaites et RR',

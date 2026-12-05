@@ -1042,3 +1042,16 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
    est désactivée, que l'emplacement reste sur le jeu mais en grand ») — l'export mettait déjà le jeu en plein
    écran, mais l'aperçu de l'éditeur gardait une case « CAM » vide. `shownLayout()` : sans webcam, l'aperçu, les
    bulles du chat et les répliques sont placés comme « Jeu seul ».
+
+## 02/12/2026
+
+1. **Cases à cocher dans « Moments détectés »** (Sky : « une option pour décocher ou cocher les clips afin qu'ils
+   apparaissent dans la timeline ») — une case devant chaque moment : cochée = son clip est dans la timeline.
+   Décochée : le clip sort de la timeline mais est gardé de côté (`project.parked`) avec sa place et ses réglages
+   (découpe, cam, sous-titres…) ; recoché, il revient tel quel. Jamais ajouté : nouveau clip à la fin. Remplace le
+   bouton « + Ajouter » (le ✕ pour retirer un moment de la liste reste). `toggleMoment` / `clipOfMoment` dans
+   `editor-model.js`, texte du tuto mis à jour.
+2. **Filtre par type à côté de « Moments détectés »** (Sky : « une liste déroulante qu'on peut cocher à côté de
+   moments détectés » → choix « Filtrer par type ») — bouton « Types ▾ » : cases à cocher par type (Kill,
+   Multi-kill, Raid, Clutch, Rire…, avec leur nombre), « Tout cocher » / « Tout décocher ». Ne change que la liste,
+   pas la timeline. Gardé dans le montage (`project.typesOff`). Composant `TypeFilter` dans `editor.jsx`.
