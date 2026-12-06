@@ -15,11 +15,27 @@ CHILD = "import sys,time\nn=0\nwhile True:\n    n+=1\n    open(sys.argv[1],'w').
 
 
 def _count(path):
-    try:
-        with open(path) as f:
-            return int(f.read() or 0)
-    except (OSError, ValueError):
-        return -1
+    # Le compteur vide son fichier avant d'y réécrire : une lecture pile entre les deux donne "" (CI GitHub 06/12,
+    # « 0 > 3 »). On relit jusqu'à avoir un nombre.
+    for _ in range(50):
+        try:
+            with open(path) as f:
+                text = f.read().strip()
+            if text:
+                return int(text)
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.01)
+    return -1
+
+
+def _wait_more(path, than, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _count(path) > than:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def test_pause_freezes_process_and_children():
@@ -41,8 +57,7 @@ def test_pause_freezes_process_and_children():
         time.sleep(0.5)
         assert (_count(os.path.join(d, "a")), _count(os.path.join(d, "b"))) == (a, b)    # plus rien ne bouge
         set_paused(p.pid, False)
-        time.sleep(0.5)
-        assert _count(os.path.join(d, "a")) > a and _count(os.path.join(d, "b")) > b    # ça repart
+        assert _wait_more(os.path.join(d, "a"), a) and _wait_more(os.path.join(d, "b"), b)    # ça repart
     finally:
         for pid in reversed(descendants(p.pid)):
             subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
