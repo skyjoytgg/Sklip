@@ -221,25 +221,86 @@ def merge_spans(spans: list[tuple[float, float]], gap: float = 0.0) -> list[tupl
 
 
 # ---------- Discord : Sklip propose les phrases, le streamer choisit l'agent ----------
-def discord_lines(words: list[dict]) -> list[dict]:
-    """Mots de la piste Discord (temps de la vidéo) → phrases [{start, end, text}] (coupées sur les silences)."""
+def discord_lines(words: list[dict], speakers: list[dict] | None = None) -> list[dict]:
+    """Mots de la piste Discord (temps de la vidéo) → phrases [{start, end, text}] (coupées sur les silences).
+    speakers (bot Discord) : la phrase est aussi coupée quand la personne qui parle change (« T'es où ? » / « B site »
+    dits par deux potes sans silence entre les deux)."""
     lines: list[dict] = []
+    keys: list = []
     for w in sorted(words, key=lambda w: w["start"]):
         t = w["text"].strip()
         if not t:
             continue
+        sp = speaker_of(w, speakers) if speakers else None
+        k = (sp["id"] or sp["name"]) if sp else None
         last = lines[-1] if lines else None
-        if last and w["start"] - last["end"] <= PHRASE_GAP:
+        other = bool(last) and k is not None and keys[-1] is not None and k != keys[-1]
+        if last and w["start"] - last["end"] <= PHRASE_GAP and not other:
+            if keys[-1] is None:
+                keys[-1] = k
             last["end"] = round(w["end"], 2)
             last["text"] += " " + t
         else:
             lines.append({"start": round(w["start"], 2), "end": round(w["end"], 2), "text": t})
+            keys.append(k)
     return [ln for ln in lines if len(ln["text"].split()) >= MIN_WORDS]
 
 
-def attach_discord(clips: list[dict], transcribe_clip, progress=None) -> None:
+SPEAKER_PAD = 0.4           # le bot Discord voit « parle / se tait » avec un peu de retard sur le son
+SPEAKER_SHARE = 0.3         # part minimale de la phrase couverte par la personne pour la lui donner
+
+
+def load_speakers(track: dict | None) -> list[dict]:
+    """Qui parle sur Discord (noté par le bot Sklip, speakers.json à côté des pistes) → temps de la vidéo.
+
+    speakers.json : {"spans": [{"id", "name", "user", "start", "end"}]} en heure du PC (s). La piste Discord vérifie
+    vidéo(t) = piste(t - offset) et piste(0) = capture.json « started_at » : vidéo = heure - started_at + offset."""
+    if not track or not track.get("path"):
+        return []
+    folder = os.path.dirname(track["path"])
+    try:
+        with open(os.path.join(folder, "speakers.json"), encoding="utf-8") as f:
+            spans = json.load(f).get("spans") or []
+        with open(os.path.join(folder, "capture.json"), encoding="utf-8") as f:
+            t0 = float(json.load(f)["started_at"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    off = float(track.get("offset", 0.0))
+    out = []
+    for sp in spans:
+        try:
+            a, b = float(sp["start"]) - t0 + off, float(sp["end"]) - t0 + off
+        except (KeyError, TypeError, ValueError):
+            continue
+        if b > a and sp.get("name"):
+            out.append({"start": round(a, 2), "end": round(b, 2), "name": str(sp["name"]), "id": str(sp.get("id") or ""),
+                        **({"user": str(sp["user"])} if sp.get("user") else {})})
+    return out
+
+
+def speaker_of(line: dict, speakers: list[dict]) -> dict | None:
+    """La personne qui parle le plus pendant la phrase (au moins 30 % de sa durée), ou None."""
+    a, b = line["start"], line["end"]
+    dur = max(0.3, b - a)
+    share: dict[str, float] = {}
+    who: dict[str, dict] = {}
+    for sp in speakers:
+        o = min(b, sp["end"] + SPEAKER_PAD) - max(a, sp["start"] - SPEAKER_PAD)
+        if o > 0:
+            k = sp["id"] or sp["name"]
+            share[k] = share.get(k, 0.0) + o
+            who[k] = sp
+    if not share:
+        return None
+    k = max(share, key=share.get)
+    return who[k] if share[k] / dur >= SPEAKER_SHARE else None
+
+
+def attach_discord(clips: list[dict], transcribe_clip, progress=None, speakers: list[dict] | None = None) -> None:
     """Ajoute aux clip["voices"] ce que disent les potes sur Discord (agent à choisir dans l'éditeur).
-    transcribe_clip(start, end) → mots de la piste Discord (temps de la vidéo)."""
+    transcribe_clip(start, end) → mots de la piste Discord (temps de la vidéo).
+    speakers : qui parle quand (bot Discord Sklip, load_speakers) → « speaker » sur chaque phrase, pour que
+    l'éditeur retrouve le pote (« Mes potes ») et son agent."""
     # Chaque passage n'est transcrit qu'une fois, même s'il est dans plusieurs thèmes (optimisation du 29/11).
     parts = merge_spans([(c["start"], c["end"]) for c in clips], gap=1.0)
     words: list[dict] = []
@@ -252,7 +313,15 @@ def attach_discord(clips: list[dict], transcribe_clip, progress=None) -> None:
             pass
     for c in clips:
         inside = [w for w in words if c["start"] <= (w["start"] + w["end"]) / 2 <= c["end"]]
-        lines = discord_lines(inside)
+        lines = discord_lines(inside, speakers)
+        for ln in lines:
+            sp = speaker_of(ln, speakers or [])
+            if sp:
+                ln["speaker"] = sp["name"]
+                if sp["id"]:
+                    ln["speaker_id"] = sp["id"]
+                if sp.get("user"):
+                    ln["speaker_user"] = sp["user"]
         if lines:
             c["voices"] = sorted((c.get("voices") or []) + [{**ln, "agent": None, "name": "Discord", "src": "discord",
                                                              "on": False, "auto": True} for ln in lines],

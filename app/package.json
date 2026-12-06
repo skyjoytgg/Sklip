@@ -1,7 +1,7 @@
 {
   "name": "sklip",
   "productName": "Sklip",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "description": "Montage automatique des moments forts de tes streams Twitch Valorant",
   "main": "src/main/main.js",
   "private": true,
@@ -13,6 +13,9 @@
     "release": "npm run build:ui && node scripts/write-config.js && electron-builder --win nsis --publish never"
   },
   "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "@snazzah/davey": "^0.2.0",
+    "discord.js": "^14.28.1",
     "electron-updater": "^6.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
@@ -34,7 +37,8 @@
       "src/renderer/style-model.js",
       "src/renderer/styles.css",
       "dist/renderer.js",
-      "config.json"
+      "config.json",
+      "build/icon.ico"
     ],
     "extraResources": [
       {

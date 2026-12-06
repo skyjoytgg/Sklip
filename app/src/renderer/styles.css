@@ -563,3 +563,24 @@ h1 .update-check { margin-left: 12px; font-size: 13px; font-weight: 400; vertica
 .tfilter-list { max-height: 280px; overflow-y: auto; }
 .tfilter-item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 6px; cursor: pointer; }
 .tfilter-item:hover { background: #ffffff0d; }
+
+/* Mes potes (Discord ↔ Valorant) */
+.potes { margin-bottom: 18px; max-width: 560px; }
+.potes-head, .potes-row { display: grid; grid-template-columns: 1fr 1fr 24px; gap: 8px; align-items: center; }
+.potes-head { margin: 6px 0 2px; }
+.potes-row input.learned { border-left: 3px solid var(--accent, #9146FF); }
+.dbot { margin-bottom: 18px; max-width: 640px; }
+.dbot-steps { margin: 6px 0 10px; padding-left: 20px; line-height: 1.7; }
+.dbot-key { flex: 1; min-width: 260px; }
+.dbot .field { margin-top: 10px; }
+.potes-row { margin-bottom: 6px; }
+.potes-row input { width: 100%; }
+.gchecks { display: grid; gap: 8px; margin: 10px 0; }
+.gcheck { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.gcheck.warn { border-color: #d9a43a; }
+.gcheck .row { gap: 8px; }
+.modal.news { width: 520px; }
+.news-top { display: flex; justify-content: space-between; align-items: center; color: var(--accent, #9146FF); }
+.news h3 { margin: 10px 0 6px; }
+.news-body p { margin: 6px 0; line-height: 1.5; }
+.tuto-list { padding-left: 20px; line-height: 1.7; margin: 6px 0; }

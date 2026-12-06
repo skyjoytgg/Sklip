@@ -56,28 +56,28 @@ def team_of(bgr: np.ndarray) -> str | None:
 
 # ---------- Reconnaissance de texte (Windows) ----------
 
-_ENGINE = None
-
-
-_ENGINE_LOCK = __import__("threading").Lock()
+# Un lecteur par fil de travail (06/12) : un OcrEngine ne lit qu'une image à la fois. Partagé entre les étapes qui
+# tournent en parallèle (bannières, fins de partie, chat du jeu…) ou les demandes simultanées de l'éditeur, il
+# refusait (« Another RecognizeAsync operation is already running! » → étape sautée) ou plantait le moteur
+# (code 3221225477). Reproduit : 8 fils × 15 lectures → 109 échecs sur 120 ; 0 avec un lecteur par fil.
+_LOCAL = __import__("threading").local()
 
 
 def _ocr_engine():
-    global _ENGINE
-    with _ENGINE_LOCK:
-        return _ENGINE or _make_engine()
+    eng = getattr(_LOCAL, "engine", None)
+    if eng is None:
+        eng = _LOCAL.engine = _make_engine()
+    return eng
 
 
 def _make_engine():
-    global _ENGINE
-    if _ENGINE is None:
-        from winrt.windows.globalization import Language
-        from winrt.windows.media.ocr import OcrEngine
-        _ENGINE = (OcrEngine.try_create_from_language(Language("fr-FR"))
-                   or OcrEngine.try_create_from_user_profile_languages())
-        if _ENGINE is None:
-            raise RuntimeError("Lecture de texte de Windows indisponible")
-    return _ENGINE
+    from winrt.windows.globalization import Language
+    from winrt.windows.media.ocr import OcrEngine
+    eng = (OcrEngine.try_create_from_language(Language("fr-FR"))
+           or OcrEngine.try_create_from_user_profile_languages())
+    if eng is None:
+        raise RuntimeError("Lecture de texte de Windows indisponible")
+    return eng
 
 
 def ocr_lines(bgr: np.ndarray) -> list[dict]:

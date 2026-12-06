@@ -419,6 +419,21 @@ function removeClip(p, id) {
   return { ...p, clips: p.clips.filter((c) => c.id !== id) };
 }
 
+// ---------- Répliques des mates sur toute la vidéo (Sky 06/12 : « l'option en haut comme teaser pour que les
+// agents et sous-titres apparaissent quand des mates parlent ») ----------
+const usableVoice = (v) => !!(v.agent && String(v.text || '').trim());
+/** { total, on } : répliques des coéquipiers trouvées dans le montage (hors teaser), et combien sont affichées. */
+function voicesCount(p) {
+  const all = p.clips.filter((c) => !c.teaser).flatMap((c) => (c.voices || []).filter(usableVoice));
+  return { total: all.length, on: all.filter((v) => v.on).length };
+}
+/** Affiche (on) ou cache toutes les répliques des coéquipiers (portrait de l'agent + sa phrase). */
+function setAllVoices(p, on) {
+  return { ...p, voicesAll: on,
+    clips: p.clips.map((c) => (c.teaser || !(c.voices || []).length ? c
+      : { ...c, voices: c.voices.map((v) => (usableVoice(v) ? { ...v, on } : v)) })) };
+}
+
 // ---------- Cases à cocher des moments (Sky 02/12 : « décocher ou cocher les clips pour qu'ils apparaissent
 // dans la timeline ») ----------
 /** Le clip du montage (hors teaser) qui contient ce moment. */
@@ -720,8 +735,10 @@ function carryChoices(p, previous) {
   if (previous.texts) out.texts = { ...p.texts, ...previous.texts };
   if (previous.volumes) out.volumes = { ...p.volumes, ...previous.volumes };
   if (previous.fmt) out.fmt = previous.fmt;
-  if ((previous.teaserOff || out.youtube) && hasTeaser(out)) return setTeaser(out, false);
-  return out;
+  // « 🗣 Mates » coché ou décoché la dernière fois : pareil pour ce montage.
+  const res = previous.voicesAll != null ? setAllVoices(out, previous.voicesAll) : out;
+  if ((previous.teaserOff || res.youtube) && hasTeaser(res)) return setTeaser(res, false);
+  return res;
 }
 
 /** Déplace la bulle pour qu'elle commence à `t` (temps du stream), même durée, sans sortir du clip. */
@@ -828,13 +845,29 @@ const SELF = /^(moi|me|you|toi)$/i;
 
 /** Coéquipiers de la partie du clip (session.roster, lu dans le fil des kills) : [{ name, agent, agentName }],
  *  sans le streamer lui-même (« Moi » ou son pseudo). */
-function teamOf(roster, c, player) {
+/** Pseudo comparable : sans #tag, sans accents ni majuscules (« Noëllindra#EUW » = « noellindra »). */
+function normName(s) {
+  return String(s || '').split('#')[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** Le pote de « Mes potes » (Réglages) qui joue sous ce pseudo, ou null. */
+function poteOf(potes, name) {
+  const n = normName(name);
+  return n ? (potes || []).find((p) => normName(p.valorant) === n) || null : null;
+}
+
+/** Coéquipiers de la partie du clip ; `discord` : son pseudo Discord s'il est dans « Mes potes ». */
+function teamOf(roster, c, player, potes = []) {
   const g = clipGame(c);
   const entry = (roster || []).find((r) => r.game === g);
   if (!entry) return [];
   const me = (player || '').toLowerCase();
   return entry.players.filter((p) => !SELF.test(p.name) && p.name.toLowerCase() !== me)
-    .map((p) => ({ name: p.name, agent: p.agent, agentName: p.agent_name }));
+    .map((p) => {
+      const pote = poteOf(potes, p.name);
+      return { name: p.name, agent: p.agent, agentName: p.agent_name, ...(pote && pote.discord ? { discord: pote.discord } : {}),
+        ...(pote && pote.id ? { discordId: pote.id } : {}) };
+    });
 }
 
 /** Pseudo de celui qui parle : choisi à la main (v.who), sinon le joueur de cet agent dans la partie. */
@@ -853,12 +886,80 @@ function mateText(m) {
 
 /** Coéquipiers triés : d'abord les potes souvent choisis pour Discord (`counts` : { pseudo: nombre }). */
 function rankTeam(team, counts = {}) {
-  return [...(team || [])].sort((a, b) => (counts[b.name] || 0) - (counts[a.name] || 0));
+  // Les potes de « Mes potes » d'abord, puis ceux souvent choisis.
+  const score = (p) => (p.discord ? 1e6 : 0) + (counts[p.name] || 0);
+  return [...(team || [])].sort((a, b) => score(b) - score(a));
+}
+
+/**
+ * Le coéquipier qui dit une phrase Discord, d'après le bot Discord Sklip (`speaker` : pseudo sur le serveur,
+ * `speaker_user` : nom d'utilisateur) : relié par « Mes potes » (team[].discord), sinon même pseudo qu'en jeu.
+ */
+function speakerMate(team, v) {
+  if (!v || v.src !== 'discord' || !(v.speaker || v.speaker_user)) return null;
+  const names = [v.speaker, v.speaker_user].map(normName).filter(Boolean);
+  const list = team || [];
+  return (v.speaker_id && list.find((p) => p.discordId === v.speaker_id))
+    || list.find((p) => p.discord && names.includes(normName(p.discord)))
+    || list.find((p) => names.includes(normName(p.name))) || null;
+}
+
+/** Le pote de « Mes potes » qui a dit cette phrase Discord (par son ID, sinon son pseudo Discord), même s'il ne joue pas. */
+function poteOfSpeaker(potes, v) {
+  if (!v || !(v.speaker || v.speaker_id || v.speaker_user)) return null;
+  const names = [v.speaker, v.speaker_user].map(normName).filter(Boolean);
+  const list = potes || [];
+  return (v.speaker_id && list.find((p) => p.id === v.speaker_id)) || list.find((p) => names.includes(normName(p.discord))) || null;
+}
+
+/**
+ * Phrases Discord dont le bot connaît l'auteur : l'agent qu'il joue dans la partie est mis tout seul et la phrase
+ * est cochée. Jamais sur une phrase où le streamer a déjà choisi quelqu'un. Renvoie le même projet si rien ne change.
+ */
+function applySpeakers(p, roster, player, potes) {
+  let changed = false;
+  const clips = p.clips.map((c) => {
+    if (!(c.voices || []).some((v) => v.src === 'discord' && !v.agent && (v.speaker || v.speaker_user))) return c;
+    const team = teamOf(roster, c, player, potes);
+    let touched = false;
+    const voices = c.voices.map((v) => {
+      if (v.src !== 'discord' || v.agent) return v;
+      const m = speakerMate(team, v);
+      if (!m) return v;
+      touched = true;
+      // Sûr de qui parle : la phrase s'affiche d'office (Sky 06/12), sauf si « Mates » a été coupé pour tout le montage.
+      return { ...v, agent: m.agent, name: m.agentName, who: m.name, on: p.voicesAll === false ? !!v.on : true };
+    });
+    if (!touched) return c;
+    changed = true;
+    return { ...c, voices };
+  });
+  return changed ? { ...p, clips } : p;
+}
+
+/**
+ * Le streamer choisit qui dit une phrase Discord dont le bot connaît l'auteur : Sklip retient « ce compte Discord joue
+ * sous ce pseudo » dans « Mes potes » (plus rien à remplir à la main). Un pote peut avoir plusieurs comptes Valorant :
+ * une ligne par compte. Renvoie la même liste si c'est déjà connu.
+ */
+function learnPote(potes, { id, discord, valorant }) {
+  const list = potes || [];
+  if (!id || !valorant) return list;
+  const v = normName(valorant);
+  if (list.some((p) => p.id === id && normName(p.valorant) === v)) return list;
+  // Ligne remplie à la main pour ce pseudo Discord (sans ID) : complétée plutôt que doublée.
+  const k = list.findIndex((p) => !p.id && normName(p.discord) === normName(discord) && (!p.valorant || normName(p.valorant) === v));
+  if (k >= 0) return list.map((p, i) => (i === k ? { ...p, id, valorant: p.valorant || valorant } : p));
+  return [...list, { discord: discord || '', valorant, id }];
 }
 
 /** Pote probable d'une phrase Discord : celui de la partie que le streamer choisit le plus souvent (ou null). */
 function discordGuess(team, counts = {}) {
-  const best = rankTeam(team, counts)[0];
+  // Un seul pote de « Mes potes » dans la partie : c'est forcément lui qui parle sur Discord.
+  const listed = (team || []).filter((p) => p.discord);
+  if (listed.length === 1) return listed[0];
+  const pool = listed.length ? listed : team;
+  const best = rankTeam(pool, counts)[0];
   return best && (counts[best.name] || 0) > 0 ? best : null;
 }
 
@@ -1007,9 +1108,9 @@ function fmtTime(s) {
 }
 
 module.exports = {
-  clipGame, teamOf, whoSays, mateText, rankTeam, discordGuess,
+  clipGame, teamOf, whoSays, mateText, rankTeam, discordGuess, speakerMate, applySpeakers, learnPote, poteOfSpeaker,
   TRACKS, TRACK_LABELS, DEFAULT_VOLUMES, LAYOUTS, MIN_CLIP,
-  clipCam, shownLayout, clipOfMoment, toggleMoment, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
+  clipCam, shownLayout, normName, poteOf, voicesCount, setAllVoices, clipOfMoment, toggleMoment, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
   LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,

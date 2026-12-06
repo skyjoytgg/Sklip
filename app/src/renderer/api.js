@@ -88,7 +88,7 @@ const mock = (() => {
     openVideo: async () => null,
     analyzeVideo: async () => ({ folder: 'demo' }),
     reanalyze: async () => { await new Promise((r) => setTimeout(r, 1500)); return { folder: 'demo' }; },
-    appVersion: async () => '0.1.24',
+    appVersion: async () => '0.1.25',
     // Aperçu : localStorage demoUpdate = {"status":"ready","version":"0.1.18"} pour voir le bandeau.
     updateState: async () => { try { return JSON.parse(localStorage.getItem('demoUpdate') || 'null') || { status: 'idle' }; } catch { return { status: 'idle' }; } },
     updateInstall: async () => { window.alert('Aperçu : Sklip redémarrerait sur la nouvelle version.'); return true; },
@@ -139,6 +139,19 @@ const mock = (() => {
     twitchVideos: async () => [],
     onTwitchStatus: (cb) => { twitchCbs.add(cb); return () => twitchCbs.delete(cb); },
     onTwitchEvent: noop,
+    // Aperçu : localStorage demoBot = '1' pour voir le bot connecté.
+    discordStatus: async () => (localStorage.getItem('demoBot') ? { hasKey: true, state: 'ready', tag: 'Sklip#8453', guilds: 2,
+      channel: localStorage.getItem('demoBot') === 'vocal' ? 'Game🎮 (Chez Sky)' : null,
+      guilds: [{ id: '1', name: 'Chez Sylvaé et Skyjoy', problem: 'perm', members: 5, invite: 'https://discord.com/oauth2/authorize?client_id=1' },
+        { id: '2', name: 'La team', problem: null, members: 3 }, { id: '3', name: 'Serveur de Bom', problem: 'order', members: 0 }],
+      invite: 'https://discord.com/oauth2/authorize?client_id=1579129552368836719&scope=bot%20applications.commands&permissions=269485056' }
+      : { hasKey: false, state: 'off' }),
+    discordSetKey: async () => { localStorage.setItem('demoBot', '1'); return api.discordStatus(); },
+    discordRemoveKey: async () => { localStorage.removeItem('demoBot'); return { hasKey: false, state: 'off' }; },
+    discordRestart: async () => api.discordStatus(),
+    discordMembers: async () => [{ name: 'Bom', user: 'bom_77' }, { name: 'Lia', user: 'lia.v' }],
+    onDiscordState: noop,
+    discordOpen: async (url) => { window.open(url, '_blank'); },
     openFolder: async () => {},
     onObsStatus: (cb) => { setTimeout(() => cb({ connected: true }), 0); return () => {}; },
     obsCurrent: async () => ({ connected: true }),

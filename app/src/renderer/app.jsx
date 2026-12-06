@@ -9,6 +9,9 @@ import { ThemeDurations, durationsSummary } from './durations.jsx';
 import { TwitchBlock } from './twitch-block.jsx';
 import { Onboarding, PcTest } from './onboarding.jsx';
 import { FriendsBlock } from './friends-block.jsx';
+import { PotesBlock } from './potes-block.jsx';
+import { DiscordBotBlock } from './discord-bot-block.jsx';
+import { BotTuto, unseenNews, allNewsSeen } from './news.jsx';
 import { LiveJournalCard } from './live-journal.jsx';
 import { PrecheckCard } from './precheck.jsx';
 import { RecordingCard } from './recording-card.jsx';
@@ -331,6 +334,10 @@ function Reglages({ settings, setSettings }) {
       <h1>Réglages</h1>
       <TwitchBlock />
       <FriendsBlock settings={settings} set={set} />
+      <h3 id="bot-discord">Bot Discord</h3>
+      <DiscordBotBlock />
+      <h3>Mes potes (Discord ↔ Valorant)</h3>
+      <PotesBlock settings={settings} set={set} />
       <h3>Test du PC</h3>
       <p className="note">Mesure si ton PC peut faire les clips pendant le live sans laguer. Le mieux : avec OBS et Valorant ouverts.</p>
       <PcTest settings={settings} setSettings={setSettings} compact />
@@ -414,6 +421,7 @@ function NoSession({ settings, openSession, setPage }) {
 function App() {
   const [page, setPage] = useState('accueil');
   const [settings, setSettings] = useState(null);
+  const [news, setNews] = useState(null);   // nouveautés à montrer (seulement à ceux qui utilisaient déjà Sklip)
   const [obs, setObs] = useState({ connected: false, streaming: false, recording: false });
   const [session, setSession] = useState(null);
   const [analysis, setAnalysis] = useState({ running: false });
@@ -423,7 +431,11 @@ function App() {
     if (s) { setSession({ ...s, folderKey: folder }); setPage('montage'); }
   };
   useEffect(() => {
-    api.getSettings().then(setSettings);
+    api.getSettings().then((s) => {
+      setSettings(s);
+      if (s && s.firstRunDone) setNews(unseenNews(s));
+      else api.updateSettings({ newsSeen: allNewsSeen() }).catch(() => {});   // nouvel utilisateur : déjà à jour
+    });
     api.analysisStatus().then(setAnalysis);
     api.obsCurrent().then((s) => s && setObs((o) => ({ ...o, ...s })));
     const offs = [
@@ -446,6 +458,13 @@ function App() {
   return (
     <div className="app">
       <Sidebar page={page} setPage={setPage} obs={obs} analysis={analysis} />
+      {news && news.includes('bot-discord') && (() => {
+        const close = async () => { setNews([]); setSettings(await api.updateSettings({ newsSeen: allNewsSeen() })); };
+        return <BotTuto onClose={close} onSetup={() => {
+          close(); setPage('reglages');
+          setTimeout(() => { const el = document.getElementById('bot-discord'); if (el) el.scrollIntoView({ block: 'start' }); }, 80);
+        }} />;
+      })()}
       <main className={page === 'montage' ? 'full' : ''}>
         {page === 'clips' && <Clips setPage={setPage} />}
         {page === 'montage' && !session && <NoSession settings={settings} openSession={openSession} setPage={setPage} />}

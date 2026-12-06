@@ -37,6 +37,7 @@ const { buildSegments, sameCam } = require('./segments');
 const precheck = require('./precheck');
 const storage = require('./storage');
 const { createQueue, createPauser } = require('./analysis-control');
+const discordBotLib = require('./discord-bot');
 
 let win = null;
 let obs = null;
@@ -67,6 +68,7 @@ let markerService = null;
 let audioCapture = null;
 let liveAnalyzer = null;   // mode « pendant le stream »   // { folder, done: Promise<info> } pendant un enregistrement OBS
 let friendService = null; // amis de confiance (réactions sur aces / clutchs)
+let discordBot = null;     // bot Discord du streamer : qui parle quand pendant l'enregistrement
 let sharedChatTimer = null; // pendant l'enregistrement : relevé du chat partagé Twitch toutes les minutes
 let log = { info() {}, warn() {}, error() {} };   // remplacé par le vrai journal au démarrage
 let journal = null;        // journal du live (frise de l'accueil)
@@ -87,6 +89,49 @@ function tokenStore() {
       fs.writeFileSync(file, safeStorage.encryptString(JSON.stringify(tokens)));
     },
   };
+}
+
+// Clé du bot Discord : chiffrée comme les jetons Twitch, jamais écrite dans le journal.
+function botKeyStore() {
+  const file = path.join(app.getPath('userData'), 'discord-bot.bin');
+  return {
+    load() {
+      try { return safeStorage.decryptString(fs.readFileSync(file)); } catch { /* pas encore de clé */ }
+      // Version de développement : la clé de Sky rangée dans .secrets (jamais dans git) est reprise une fois.
+      if (!app.isPackaged) {
+        try {
+          const k = fs.readFileSync(path.join(__dirname, '..', '..', '..', '.secrets', 'discord-bot.txt'), 'utf8').trim();
+          if (discordBotLib.validKey(k)) { this.save(k); return k; }
+        } catch { /* pas de fichier */ }
+      }
+      return null;
+    },
+    save(key) {
+      if (!key) { fs.rmSync(file, { force: true }); return; }
+      fs.writeFileSync(file, safeStorage.encryptString(key));
+    },
+  };
+}
+
+function botStatus() {
+  const key = botKeyStore().load();
+  const appId = key ? discordBotLib.appIdFromKey(key) : null;
+  const guilds = discordBot ? discordBot.guilds().map((g) => ({ ...g, invite: discordBotLib.inviteUrl(appId, g.id) })) : [];
+  return { hasKey: !!key, invite: discordBotLib.inviteUrl(appId), ...(discordBot ? discordBot.status : { state: 'off' }), guilds };
+}
+
+async function startDiscordBot() {
+  if (discordBot) { await discordBot.stop(); discordBot = null; }
+  const key = botKeyStore().load();
+  if (!key) { send('discord:state', botStatus()); return; }
+  // Vocal partagé avec les autres streamers Sklip : par le serveur Sklip, avec la connexion Twitch.
+  const getRelay = () => (relayUrl() && myLogin()
+    ? new RelayBox({ url: relayUrl(), getToken: () => (devLogin() ? `dev:${devLogin()}` : twitch.accessToken()) }) : null);
+  discordBot = new discordBotLib.DiscordBot({ key, log, getRelay });
+  discordBot.on('state', () => send('discord:state', botStatus()));
+  discordBot.on('event', (label, level) => jadd('audio', label, { level: level === 'warn' ? 'warn' : 'ok' }));
+  await discordBot.start();
+  if (audioCapture && obsTimes.recordStartedAt && !obsTimes.recordStoppedAt) discordBot.setRecording(audioCapture.folder);
 }
 
 function startTwitchLive() {
@@ -436,7 +481,7 @@ function cleanupCaptures() {
 }
 
 /** Fin d'un enregistrement OBS : analyse automatique (sauf en mode manuel). */
-async function onRecordingFinished(e, capturePromise, livePromise) {
+async function onRecordingFinished(e, capturePromise, livePromise, sharedPromise) {
   const s = settings.get();
   const info = capturePromise ? await capturePromise : null;
   if (info) { const c = captureEvent(info); jadd('audio', c.label, c); }
@@ -452,6 +497,7 @@ async function onRecordingFinished(e, capturePromise, livePromise) {
     jadd('analysis', 'Attente des infos Twitch (1 min 30)');
     await new Promise((r) => setTimeout(r, 90 * 1000));
   }
+  if (sharedPromise) await sharedPromise.catch(() => {});      // au plus 40 s (en même temps que l'attente Twitch)
   await runAnalysis(e.path, rec);
 }
 
@@ -610,6 +656,7 @@ function startObs() {
     overlayWarned = new Set();
     startSharedChatWatch();
     startAudioCapture();
+    if (discordBot) discordBot.setRecording(audioCapture ? audioCapture.folder : null);
     const mode = settings.get().analysisMode;
     if ((mode === 'live' || mode === 'end_of_stream') && obs) {
       // « Pendant le stream » : toutes les 5 min. « À la fin » : seulement pendant les passages calmes (scène de
@@ -631,10 +678,12 @@ function startObs() {
     const segments = buildSegments({ scenes: sceneLog, games: gameLog, start: obsTimes.recordStartedAt, stop: e.at });
     if (e.path && friendService) friendService.addRecording(e.path, obsTimes.recordStartedAt, e.at);
     send('obs:event', { type: 'recordStopped', ...e });
+    // speakers.json fermé avant l'analyse ; shared : notes de l'autre bot Sklip du vocal, relues sur le serveur.
+    const shared = discordBot ? discordBot.setRecording(null) : null;
     const capture = stopAudioCapture();
     const live = liveAnalyzer ? liveAnalyzer.stop() : null;
     liveAnalyzer = null;
-    onRecordingFinished({ ...e, segments }, capture, live).catch((err) => log.error('Analyse de fin de live :', err));
+    onRecordingFinished({ ...e, segments }, capture, live, shared).catch((err) => log.error('Analyse de fin de live :', err));
   });
   obs.on('error', (e) => { log.warn('OBS :', e); send('obs:error', { message: String(e && e.message || e) }); });
   obs.connect();
@@ -644,6 +693,8 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 800, minWidth: 1000, minHeight: 640,
     backgroundColor: '#0e0e12', title: 'Sklip', autoHideMenuBar: true,
+    // Icône de Sklip dans la barre des tâches, même lancé en développement (avant : l'atome d'Electron).
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.ico'),
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -668,6 +719,9 @@ function listStreamsIn(dir) {
     return { name, folder, hasSession: fs.existsSync(path.join(folder, 'session.json')), ...(stats || {}) };
   });
 }
+
+// Même identité que le raccourci de l'installeur : la fenêtre ouverte se range sous l'icône Sklip.
+if (process.platform === 'win32') app.setAppUserModelId('fr.sklip.app');
 
 // Une seule fenêtre Sklip : un 2e lancement (double-clic de trop, démarrage auto + clic) ramène la fenêtre déjà
 // ouverte au lieu d'en lancer une autre qui se disputerait OBS, la capture audio et les mêmes fichiers.
@@ -1029,6 +1083,27 @@ app.whenReady().then(() => {
     send('friends:event', { type: 'invite-answered', from: who });   // pastille du menu à jour tout de suite
   });
 
+  ipcMain.handle('discord:status', () => botStatus());
+  ipcMain.handle('discord:setKey', async (_e, key) => {
+    const k = String(key || '').trim();
+    if (!discordBotLib.validKey(k)) throw new Error("Ce n'est pas une clé de bot : dans le portail Discord, onglet Bot, « Reset Token » puis « Copy ».");
+    botKeyStore().save(k);
+    await startDiscordBot();
+    return botStatus();
+  });
+  ipcMain.handle('discord:removeKey', async () => {
+    if (discordBot) { await discordBot.stop(); discordBot = null; }
+    botKeyStore().save(null);
+    return botStatus();
+  });
+  ipcMain.handle('discord:restart', async () => { await startDiscordBot(); return botStatus(); });
+  ipcMain.handle('discord:members', () => (discordBot ? discordBot.members() : []));
+  // Pages Discord seulement (portail développeur, lien d'invitation du bot).
+  ipcMain.handle('discord:open', (_e, url) => {
+    if (/^https:\/\/discord\.com\/(developers\/applications|oauth2\/authorize\?)/.test(String(url))) shell.openExternal(url);
+  });
+  startDiscordBot().catch((e) => log.warn('Bot Discord :', e.message));
+
   twitch = new TwitchAuth({ store: tokenStore() });
   let loginAbort = null;
   ipcMain.handle('twitch:status', () => (twitch.isConnected() ? { connected: true, user: twitch.tokens.user } : { connected: false }));
@@ -1108,11 +1183,13 @@ app.on('will-quit', () => {
   // Analyse en cours : le moteur est arrêté (avant : il continuait caché) ; elle sera proposée à la reprise.
   if (analysisRunning && analysisPause.pid) { quitting = true; killTree(analysisPause.pid); }
   if (engineWorker) engineWorker.close();
+  if (discordBot) discordBot.setRecording(null);
   stopAudioCapture();   // Sklip fermé pendant un live : la capture s'arrête proprement
 });
 
 app.on('window-all-closed', () => {
   if (obs) obs.close();
   if (twitchLive) twitchLive.stop();
+  if (discordBot) discordBot.stop().catch(() => {});
   app.quit();
 });

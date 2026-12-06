@@ -10,3 +10,6 @@ vods/
 .wrangler/
 vendor/
 apercus/
+
+# Clés secrètes locales (bot Discord de test) : jamais dans git
+.secrets/

@@ -249,7 +249,7 @@ function EffectsPanel({ project, setProject, clip, now }) {
 }
 
 /** Répliques des coéquipiers (vocal du jeu) : cocher = l'agent et sa phrase s'affichent sur la vidéo. */
-function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [], mates = {}, onMate = () => {} }) {
+function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [], potes = [], mates = {}, onMate = () => {}, onLearn = () => {} }) {
   const voices = clip.voices || [];
   const team = M.rankTeam(rawTeam, mates);                 // les potes de Discord habituels en premier
   const guess = M.discordGuess(rawTeam, mates);
@@ -258,7 +258,11 @@ function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [
     if (value.startsWith('p:')) {
       const p = team.find((x) => x.name === value.slice(2));
       if (p) {
-        if (voices[i] && voices[i].src === 'discord') onMate(p.name);      // retenu pour les prochaines phrases
+        if (voices[i] && voices[i].src === 'discord') {
+          onMate(p.name);                                                  // retenu pour les prochaines phrases
+          // Le bot savait qui parlait : ce compte Discord = ce pseudo en jeu, retenu dans « Mes potes ».
+          if (voices[i].speaker_id) onLearn({ id: voices[i].speaker_id, discord: voices[i].speaker, valorant: p.name });
+        }
         return setProject(M.setVoice(project, clip.id, i, { agent: p.agent, name: p.agentName, who: p.name }));
       }
     }
@@ -278,16 +282,22 @@ function VoicePicker({ project, setProject, clip, agents, now, team: rawTeam = [
               onChange={(e) => pick(i, e.target.value)} title="Choisis le pote : Sklip met l'agent qu'il jouait dans cette partie">
               {!agents.some((a) => a.uuid === v.agent) && !team.some((p) => p.agent === v.agent) && <option value={v.agent || ''}>{v.agent ? v.name || 'Agent ?' : 'Qui parle ?'}</option>}
               {team.length > 0 && <optgroup label="Dans cette partie">
-                {team.map((p) => <option key={p.name} value={`p:${p.name}`}>{p.name} — {p.agentName}</option>)}
+                {team.map((p) => <option key={p.name} value={`p:${p.name}`}>{p.name} — {p.agentName}{p.discord ? ` (Discord : ${p.discord})` : ''}</option>)}
               </optgroup>}
               <optgroup label="Tous les agents">
                 {agents.map((a) => <option key={a.uuid} value={a.uuid}>{a.name}</option>)}
               </optgroup>
             </select>
-            <span className="note">{v.src === 'discord' ? 'Discord' : v.auto ? 'entendu' : ''}</span>
-            {v.src === 'discord' && !v.agent && guess && (
-              <button className="link" title="Le pote que tu choisis le plus souvent pour Discord"
-                onClick={() => pick(i, `p:${guess.name}`)}>C'est {guess.name} ?</button>)}
+            <span className="note" title={v.speaker ? 'Le bot Discord Sklip a vu qui parlait' : undefined}>
+              {v.src === 'discord' ? (v.speaker ? `Discord · ${v.speaker}` : 'Discord') : v.auto ? 'entendu' : ''}</span>
+            {v.src === 'discord' && !v.agent && v.speaker && !M.speakerMate(team, v) && (M.poteOfSpeaker(potes, v)
+              ? <span className="note" title="Il parle sur Discord mais n'est pas dans ta partie (il regarde, joue ailleurs…) : choisis un agent si tu veux le faire parler">
+                  (ne joue pas dans cette partie)</span>
+              : <span className="note" title="Choisis-le une fois dans la liste : Sklip le retient pour les prochaines fois">
+                  (choisis qui c'est : Sklip le retiendra)</span>)}
+            {v.src === 'discord' && !v.agent && !v.speaker && guess && (
+              <button className="link" title={guess.discord ? `${guess.discord} (Discord) joue ${guess.name} en ${guess.agentName} dans cette partie` : 'Le pote que tu choisis le plus souvent pour Discord'}
+                onClick={() => pick(i, `p:${guess.name}`)}>C'est {guess.discord || guess.name} ?</button>)}
             <button className="link" onClick={() => setProject(M.removeVoice(project, clip.id, i))}>Retirer</button>
           </div>
           <VoiceTimes clip={clip} v={v} now={now}
@@ -724,15 +734,19 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
   const [retargeting, setRetargeting] = useState(false);
   const [musicTracks, setMusicTracks] = useState(null);     // musiques libres (pack + « Mes musiques »)
   const [discordMates, setDiscordMates] = useState({});     // potes choisis pour Discord (réglages) : { bom: 7 }
+  const [potes, setPotes] = useState([]);                   // « Mes potes » : [{ discord, valorant }]
   useEffect(() => {
     api.getSettings().then((s) => {
       setDiscordMates((s && s.discordMates) || {});
+      setPotes((s && s.potes) || []);
       // Effets posés tout seuls : ceux cochés la dernière fois (nouveau montage seulement).
       const auto = s && s.effectsAuto;
       if (auto && Object.keys(auto).length) setProject((p) => ((p.fx && p.fx.auto) ? p : FX.setFx(p, { auto })));
     }).catch(() => {});
   }, []);
   useEffect(() => { api.listMusic().then(setMusicTracks).catch(() => setMusicTracks([])); }, []);
+  // Bot Discord : les phrases dont on sait qui parle reçoivent l'agent du pote (relié par « Mes potes »).
+  useEffect(() => { setProject((p) => M.applySpeakers(p, session.roster, session.player, potes)); }, [potes, session]);
   // Sauvegarde automatique (1 s après la dernière modification) : rien n'est perdu en fermant l'éditeur.
   useEffect(() => {
     if (!session.stream.folder || !window.sklip) return undefined;
@@ -992,6 +1006,17 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
             title={project.texts.subtitles ? 'Enlever les sous-titres de toute la vidéo' : 'Mettre les sous-titres sur toute la vidéo'}
             onClick={() => setProject({ ...project, texts: { ...project.texts, subtitles: !project.texts.subtitles } })}>
             💬 Sous-titres{project.texts.subtitles ? ' ✓' : ''}</button>
+          {(() => {
+            const vc = M.voicesCount(project);
+            const on = vc.total > 0 && vc.on === vc.total;
+            return (
+              <button className={'btn ghost sm' + (vc.on > 0 ? ' on' : '')} data-tour="voices-all" disabled={!vc.total}
+                title={!vc.total ? 'Aucun coéquipier ne parle dans le vocal du jeu pendant ces clips'
+                  : on ? 'Enlever les répliques des mates (agent + phrase) de toute la vidéo'
+                    : `Afficher les ${vc.total} répliques des mates : l'agent qui parle et ce qu'il dit, sur toute la vidéo`}
+                onClick={() => setProject(M.setAllVoices(project, !on))}>
+                🗣 Mates{on ? ' ✓' : vc.on > 0 ? ` ${vc.on}/${vc.total}` : ''}</button>);
+          })()}
           <button className={'btn ghost sm' + (FX.fxOf(project).on ? ' on' : '')}
             title={FX.fxOf(project).on ? 'Enlever les effets (zoom, tremblement, flash…) de toute la vidéo' : 'Mettre les effets (zoom sur les kills, tremblement, flash…)'}
             onClick={() => setProject(FX.setFx(project, { on: !FX.fxOf(project).on }))}>
@@ -1199,11 +1224,17 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
               <div data-tour="voices">
                 <div className="lbl">Ce que disent tes coéquipiers</div>
                 <VoicePicker project={project} setProject={setProject} clip={clip} agents={agents}
-                  team={M.teamOf(session.roster, clip, session.player)} mates={discordMates}
+                  team={M.teamOf(session.roster, clip, session.player, potes)} potes={potes} mates={discordMates}
                   onMate={(name) => {
                     const next = { ...discordMates, [name]: (discordMates[name] || 0) + 1 };
                     setDiscordMates(next);
                     api.updateSettings({ discordMates: { [name]: next[name] } }).catch(() => {});
+                  }}
+                  onLearn={(who) => {
+                    const next = M.learnPote(potes, who);
+                    if (next === potes) return;
+                    setPotes(next);                     // les autres phrases de ce pote reçoivent son agent tout de suite
+                    api.updateSettings({ potes: next }).catch(() => {});
                   }}
                   now={Math.round((clip.start + player.local) * 100) / 100} />
               </div>

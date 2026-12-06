@@ -308,6 +308,8 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
     is_alive = alive_checker(scan)
     ceremonies = ck.run("ceremony", ceremony_job.result if ceremony_job else (lambda: None), None)
     roster = ck.run("roster", roster_job.result if roster_job else (lambda: None), None)
+    from .killfeed import check_player
+    player = check_player(player, roster)      # pseudo mal lu dans le fil des kills : corrigé par les tableaux
     from .ceremony import apply_ceremonies, ceremony_moments
     clutches = apply_ceremonies(find_clutches(hud, rounds, kill_times, is_alive), ceremonies, rounds, hud, is_alive,
                                 player)
@@ -417,7 +419,7 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
     discord_track = tracks.get("discord")
     if discord_track:
         from .overlays import transcribe as _trd
-        from .voicechat import attach_discord
+        from .voicechat import attach_discord, load_speakers
 
         def discord_words(a, b):
             off = float(discord_track.get("offset", 0.0))
@@ -426,7 +428,7 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
                     for w in _trd(discord_track["path"], s0, b - off)]
         step("discord", "Discord : ce que disent tes potes")
         ck.run("discord", lambda: attach_discord([c for th in clips for c in clips[th]], heard.wrap("discord", discord_words),
-                                                 progress=stages.sub))
+                                                 progress=stages.sub, speakers=load_speakers(discord_track)))
     # « Cam en grand » : centrée sur le visage du streamer (ce qui bouge dans la webcam).
     from .camfocus import add_focus
     step("focus", "Cadrage des clips webcam")

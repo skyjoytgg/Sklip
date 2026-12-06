@@ -117,6 +117,17 @@ class RelayBox {
     await this._call('DELETE', `/v1/messages/${encodeURIComponent(m.id)}`);
   }
 
+  /** Vocal partagé : prises de parole notées par mon bot (heure du PC, s), déposées sur le tableau du salon. */
+  async voicePost(room, spans) {
+    if (!spans.length) return;
+    await this._call('POST', `/v1/voice/${room}`, { sent: Date.now(), spans });
+  }
+
+  /** Vocal partagé : ce que le bot d'un autre streamer a noté dans ce salon entre from et to (heure de mon PC, s). */
+  async voiceGet(room, from, to) {
+    return this._call('GET', `/v1/voice/${room}?from=${from}&to=${to}&sent=${Date.now()}`);
+  }
+
   /** Une fois la réaction récupérée : tout est effacé du serveur. */
   async cleanup(id) {
     await this._call('DELETE', `/v1/messages/req-${encodeURIComponent(id)}`);

@@ -58,7 +58,8 @@ export const DEMO_SESSION = {
     { t: 1290.5, user: 'zoe_val', text: 'TRIPLE KILL 🔥🔥', color: null, badges: [] },
   ],
   clips: [
-    { start: 1278, end: 1292, voices: [{ agent: null, name: 'Discord', src: 'discord', start: 1288.5, end: 1290.5,
+    { start: 1278, end: 1292, voices: [{ agent: 'add6443a-41bd-e414-f6ad-e58d267f4e95', name: 'Jett', start: 1281.5, end: 1284,
+      text: 'Il est en B, je le vois', on: false, auto: true }, { agent: null, name: 'Discord', src: 'discord', start: 1288.5, end: 1290.5,
       text: 'Mais il est fou lui', on: false, auto: true }], chat: [{ t: 1279.2, user: 'Lilacassette', text: "J'envoie des pieds, j'envoie tout mais que au top frag",
       color: '#FF69B4', badges: ['subscriber'], start: 1281.7, end: 1286.2, auto: true }] },
     { start: 2907, end: 2913 },

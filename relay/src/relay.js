@@ -5,12 +5,21 @@
 //   l'expéditeur et le destinataire.
 // - Fichiers : l'extrait de webcam, en morceaux de 1 Mo, lisible seulement par l'expéditeur et le destinataire.
 // - Tout est effacé dès que c'est récupéré, et au bout de 7 jours au plus tard (ménage quotidien).
+// - Vocal partagé (Sky 06/12) : quand deux streamers Sklip sont dans le même vocal Discord, un seul bot y entre. Il
+//   dépose « qui parle quand » sur le tableau du salon (room = empreinte du serveur et du salon Discord, calculée par
+//   Sklip) ; l'autre Sklip le relit à la fin de son enregistrement. Jamais de son. Effacé au bout de 2 jours.
 
 export const MAX_PART = 1_000_000;       // octets par morceau (limite de taille d'une ligne D1 : 2 Mo)
 export const MAX_PARTS = 16;             // 16 Mo max par extrait
 export const MAX_BODY = 4096;            // un message, c'est juste quelques heures et un pseudo
 export const MAX_PENDING = 200;          // messages en attente par expéditeur
 export const TTL_MS = 7 * 86400e3;
+export const VOICE_TTL_MS = 2 * 86400e3;
+export const MAX_VOICE_BODY = 64_000;     // un dépôt toutes les 20 s : quelques dizaines de prises de parole
+export const MAX_VOICE_SPANS = 300;
+export const MAX_VOICE_POSTS = 3000;      // dépôts gardés par streamer (2 jours)
+const ROOM = /^[0-9a-f]{64}$/;
+const SNOWFLAKE = /^\d{15,22}$/;
 
 const ID = /^[\w-]{1,120}$/;
 const LOGIN = /^[a-z0-9_]{1,25}$/;
@@ -20,6 +29,24 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8' },
 });
 const fail = (status, message) => json({ error: message }, status);
+
+/** Une prise de parole déposée : seulement ces champs, de taille bornée. */
+function cleanSpan(s) {
+  if (!s || !SNOWFLAKE.test(String(s.id)) || !Number.isFinite(s.start) || !Number.isFinite(s.end) || s.end < s.start
+    || s.end - s.start > 120) return null;
+  const cut = (v, n) => Array.from(String(v || '')).slice(0, n).join('');     // pas de moitié d'emoji
+  const out = { id: String(s.id), name: cut(s.name, 64), user: cut(s.user, 40),
+    start: s.start, end: s.end };
+  if (s.self) out.self = true;                    // le streamer dont le bot est dans le vocal
+  return out;
+}
+
+/** Heure du PC envoyée avec la requête → écart avec l'heure du serveur (s). Refusée si absurde (> 1 jour). */
+function clockShift(sent, now) {
+  const n = Number(sent);
+  if (!Number.isFinite(n) || Math.abs(now - n) > 86400e3) return null;
+  return (now - n) / 1000;
+}
 
 /** Vérifie un jeton Twitch : renvoie le pseudo (en minuscules) ou null. Résultat gardé 10 min. */
 export function twitchValidator(env, fetchImpl = fetch, now = Date.now) {
@@ -78,6 +105,43 @@ export function createHandler({ store, validate, now = Date.now }) {
       if (m && m.from !== me && m.to !== me) return fail(403, 'interdit');
       if (m) await store.deleteMessage(m.id);
       return json({ ok: true });
+    }
+
+    if (parts[1] === 'voice' && parts[2]) {
+      const room = parts[2];
+      if (!ROOM.test(room)) return fail(400, 'salon invalide');
+      if (request.method === 'POST') {
+        const text = await request.text();
+        if (text.length > MAX_VOICE_BODY) return fail(413, 'trop de prises de parole');
+        let b;
+        try { b = JSON.parse(text); } catch { return fail(400, 'JSON invalide'); }
+        const shift = clockShift(b && b.sent, now());
+        if (shift === null || !Array.isArray(b.spans) || b.spans.length > MAX_VOICE_SPANS) return fail(400, 'dépôt invalide');
+        const spans = b.spans.map(cleanSpan).filter(Boolean)
+          .map((s) => ({ ...s, start: s.start + shift, end: s.end + shift }));      // heure du serveur
+        if (!spans.length) return json({ ok: true, n: 0 });
+        if ((await store.countVoiceFrom(me, now() - VOICE_TTL_MS)) >= MAX_VOICE_POSTS) return fail(429, 'trop de dépôts');
+        await store.putVoice({ room, from: me, spans: JSON.stringify(spans), created: now() });
+        return json({ ok: true, n: spans.length });
+      }
+      if (request.method === 'GET') {
+        const shift = clockShift(url.searchParams.get('sent'), now());
+        const from = Number(url.searchParams.get('from'));
+        const to = Number(url.searchParams.get('to'));
+        if (shift === null || !Number.isFinite(from) || !Number.isFinite(to) || to < from) return fail(400, 'demande invalide');
+        const out = [];
+        // Déposé au plus ~1 min après la fin d'une parole : inutile de relire ce qui a été déposé avant « from ».
+        const since = Math.max(now() - VOICE_TTL_MS, (from + shift) * 1000 - 120e3);
+        for (const row of await store.listVoice(room, since)) {
+          for (const s of JSON.parse(row.spans)) {
+            const start = s.start - shift;                                          // heure du PC qui demande
+            const end = s.end - shift;
+            if (end > from && start < to) out.push({ ...s, start, end, by: row.from });
+          }
+        }
+        out.sort((a, b) => a.start - b.start);
+        return json(out.slice(0, 5000));
+      }
     }
 
     if (parts[1] === 'files' && parts[2]) {
@@ -139,6 +203,19 @@ export function d1Store(db) {
       return r && new Uint8Array(r.data);
     },
     async deleteFile(id) { await db.prepare('DELETE FROM parts WHERE id = ?').bind(id).run(); },
+    async countVoiceFrom(from, since) {
+      return (await db.prepare('SELECT COUNT(*) AS n FROM voice WHERE from_login = ? AND created >= ?').bind(from, since).first()).n;
+    },
+    async putVoice(v) {
+      await db.prepare('INSERT INTO voice (room, from_login, spans, created) VALUES (?, ?, ?, ?)')
+        .bind(v.room, v.from, v.spans, v.created).run();
+    },
+    async listVoice(room, since) {
+      const r = await db.prepare('SELECT from_login, spans FROM voice WHERE room = ? AND created >= ? ORDER BY created LIMIT 2000')
+        .bind(room, since).all();
+      return r.results.map((x) => ({ from: x.from_login, spans: x.spans }));
+    },
+    async purgeVoice(before) { await db.prepare('DELETE FROM voice WHERE created < ?').bind(before).run(); },
     async purge(before) {
       await db.batch([db.prepare('DELETE FROM messages WHERE created < ?').bind(before),
         db.prepare('DELETE FROM parts WHERE created < ?').bind(before)]);
@@ -150,8 +227,13 @@ export function d1Store(db) {
 export function memoryStore() {
   const messages = new Map();
   const parts = new Map();
+  const voice = [];
   return {
-    messages, parts,
+    messages, parts, voice,
+    async countVoiceFrom(from, since) { return voice.filter((v) => v.from === from && v.created >= since).length; },
+    async putVoice(v) { voice.push(v); },
+    async listVoice(room, since) { return voice.filter((v) => v.room === room && v.created >= since); },
+    async purgeVoice(before) { for (let i = voice.length - 1; i >= 0; i--) if (voice[i].created < before) voice.splice(i, 1); },
     async getMessage(id) { return messages.get(id) || null; },
     async countFrom(from) { return [...messages.values()].filter((m) => m.from === from).length; },
     async putMessage(m) { messages.set(m.id, m); },

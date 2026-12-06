@@ -1055,3 +1055,115 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
    moments détectés » → choix « Filtrer par type ») — bouton « Types ▾ » : cases à cocher par type (Kill,
    Multi-kill, Raid, Clutch, Rire…, avec leur nombre), « Tout cocher » / « Tout décocher ». Ne change que la liste,
    pas la timeline. Gardé dans le montage (`project.typesOff`). Composant `TypeFilter` dans `editor.jsx`.
+
+## 06/12/2026
+
+1. **Bouton « 🗣 Mates » en haut de l'éditeur** (Sky : « quand des mates parlent en jeu, l'option en haut comme teaser
+   pour que les agents et sous-titres apparaissent ; ils ne sont pas proposés quand des gens parlent dans mon équipe »)
+   — les répliques étaient bien trouvées (live du 06/12 : 59 dans le montage Kills) mais proposées décochées, clip
+   par clip, dans le panneau de droite. Le bouton les affiche toutes (portrait de l'agent + sa phrase) ou les enlève ;
+   « Mates 3/12 » quand seules certaines sont cochées ; grisé si personne ne parle. Le choix suit au montage suivant
+   (`voicesAll`, `carryChoices`). `voicesCount` / `setAllVoices` dans `editor-model.js`. Discord n'est pas concerné.
+2. **Lecture de texte de Windows en parallèle** — live du 06/12 : « Bannières de fin de round » sautée (« Another
+   RecognizeAsync operation is already running! ») et moteur planté sur game-chat (code 3221225477). Un seul
+   OcrEngine était partagé par toutes les étapes et les demandes de l'éditeur ; il ne lit qu'une image à la fois.
+   Maintenant un lecteur par fil (`gamechat._ocr_engine`, threading.local). Reproduit : 8 fils × 15 lectures →
+   109 échecs sur 120 avant, 0 après. Test `test_ocr_threads.py`.
+3. **« Mes potes » (Discord ↔ Valorant)**, étape 1 du projet « qui parle sur Discord » (Sky : un seul bot visible,
+   gratuit, chacun son bot ; rôle « Sklip » = seuls ces membres sont suivis ; le bot ne partagera que « qui parle
+   quand », jamais les voix). Réglages : une ligne par pote, pseudo Discord + pseudo en jeu (`settings.potes`,
+   `potes-block.jsx`). Éditeur : dans « Ce que disent tes coéquipiers », les potes listés passent en premier
+   (« Huzuha — Killjoy (Discord : Huzu) ») et, s'il n'y a qu'un pote listé dans la partie, une phrase Discord
+   propose « C'est Goomsi ? » qui met son agent. Pseudos comparés sans #tag, accents ni majuscules (`normName`,
+   `poteOf`). Étapes suivantes : bot Discord (rôle « Sklip », un seul bot par salon, partage via le relais), puis
+   apprentissage des voix.
+4. **Icône de la fenêtre** (Sky : « fais en sorte que ce soit la même quand elle est ouverte ») — Sky lance Sklip en
+   développement (`electron.exe`) : sans icône de fenêtre, la barre des tâches montrait l'atome d'Electron.
+   `BrowserWindow({ icon: build/icon.ico })` + `app.setAppUserModelId('fr.sklip.app')` (même identité que le
+   raccourci de l'installeur) ; `build/icon.ico` ajouté aux fichiers de l'appli installée. PNG 1024×1024 pour le bot
+   Discord : `docs/captures/sklip-icone-1024.png` (agrandi depuis l'image 256 px de l'icône).
+5. **Bot Discord Sklip** (Sky : « un bot Discord c'est possible ? un rôle "sklip" et quand une personne ayant ce rôle
+   entre, le bot entre aussi » ; « un seul bot et ne pas payer, chacun son bot mais qu'il n'apparaisse pas en x3 » ;
+   « on ajoutera le gérer les rôles pour qu'il le fasse automatiquement »). Chaque streamer a son bot (gratuit, il
+   tourne dans Sklip). `app/src/main/discord-bot.js` (discord.js 14.28 + @discordjs/voice 0.19 + @snazzah/davey pour
+   le chiffrement DAVE obligatoire depuis mars 2026) :
+   - pendant l'enregistrement OBS seulement, le bot entre dans le vocal où il y a le plus de membres avec le rôle
+     « Sklip » (celui des humains, pas le rôle automatique du bot), jamais là où un autre bot Sklip est déjà ;
+   - il n'enregistre **aucun son** : `receiver.speaking` start/end → `speakers.json` dans le dossier de capture
+     (`{ id, name, user, start, end }`, heure du PC, réécrit à chaque phrase) ; seuls les membres « Sklip » ;
+   - il crée le rôle « Sklip » s'il manque (permission « Gérer les rôles ») et enregistre `/sklip` : chacun prend ou
+     retire le rôle lui-même (réponse visible de lui seul) ;
+   - clé du bot chiffrée (safeStorage, `discord-bot.bin`) ; en développement, reprise une fois depuis
+     `.secrets/discord-bot.txt` (ignoré par git). Jamais écrite dans le journal.
+   - Réglages → « Bot Discord » : guide en 3 étapes, clé à coller, état (connecté, dans quel vocal), lien d'invitation
+     fabriqué depuis la clé (l'identifiant de l'appli est au début de la clé) : voir les salons + se connecter +
+     gérer les rôles, `scope=bot applications.commands`. « Mes potes » propose les pseudos des membres « Sklip ».
+   - Moteur : `voicechat.load_speakers` (vidéo = heure − `started_at` de capture.json + décalage de la piste Discord) et
+     `speaker_of` (la personne qui couvre le plus la phrase, au moins 30 %) → `speaker`, `speaker_user` sur la phrase.
+   - Éditeur : `applySpeakers` met tout seul l'agent du pote (pseudo Discord → « Mes potes » → pseudo en jeu → agent
+     du tableau des joueurs ; sinon même pseudo qu'en jeu), jamais sur une phrase déjà choisie. « Discord · Goomsi »
+     affiché à côté de la phrase.
+   - Essai sur le serveur de Sky : connecté, 5 membres « Sklip », `/sklip` enregistré. Le bot avait été invité avant
+     sans « Gérer les rôles » : il faut repasser par le nouveau lien. Reste : partage par le relais quand le bot d'un
+     autre streamer suit déjà le vocal, essai pendant un vrai enregistrement.
+6. **Bot Discord : tuto, vérification des serveurs, potes appris tout seuls** (Sky : « que doivent faire mes potes ?
+   le lien pour inviter le bot sur Sklip, avec un tuto pour les maj » → « Nouveautés après mise à jour » ; améliorations
+   choisies : « Vérif du serveur » et « Pas de Mes potes à remplir ») :
+   - `renderer/news.jsx` : fenêtre « Nouveau : le bot Discord Sklip » en 4 pages (à quoi il sert, créer le bot,
+     l'inviter, ce que font les potes), montrée une fois à ceux qui utilisaient déjà Sklip (`settings.newsSeen`) ;
+     un nouvel utilisateur l'a marquée lue d'office. « 📖 Revoir le tuto du bot » dans Réglages. Liens cliquables
+     dans le tuto : portail des développeurs Discord, lien d'invitation du bot (ouvrir / copier), Réglages → Bot Discord.
+   - Vérification de chaque serveur (`DiscordBot.guilds()`, `guildProblem`) : permission « Gérer les rôles », rôle
+     « Sklip », rôle du bot au-dessus, `/sklip` enregistré, membres avec le rôle → ce qu'il faut cliquer, et un lien
+     d'invitation avec le serveur déjà choisi. Mis à jour quand un rôle change. Serveur de Sky : il ne manque que la
+     permission (bot invité avec l'ancien lien).
+   - `learnPote` : quand Sky choisit qui dit une phrase Discord dont le bot connaît l'auteur, l'ID Discord est retenu
+     avec le pseudo Valorant dans « Mes potes » (🔗) ; les autres phrases de ce pote reçoivent son agent tout de suite,
+     même s'il change de pseudo sur le serveur. Plusieurs comptes Valorant = plusieurs lignes.
+7. **Bot Discord : problèmes prévus avant le premier essai, corrigés** (Sky : « prévois quels bugs on pourrait avoir »
+   → « fais tout, 3 il suit le vocal, 6 a ») :
+   - le streamer n'est jamais noté (sa voix n'est pas dans la piste Discord) : le bot le reconnaît comme le compte qui
+     l'a créé (`application.owner`, ou les membres de l'équipe) — essai : « .skyjoy » ;
+   - **le bot suit le vocal du streamer** : il n'entre que dans son salon, s'il y a au moins un membre « Sklip » avec
+     lui (avant : le salon avec le plus de membres « Sklip », et un vocal par serveur) ;
+   - un pote qui part en pleine phrase : sa parole est close à son départ, et aucune parole ne dépasse 30 s d'un bloc
+     (vérifié toutes les 5 s) ; le bot qui quitte le salon clôt toutes les paroles en cours ;
+   - coupure : Discord laisse 5 s pour revenir, sinon le bot repart de zéro 5 s plus tard (30 s si le vocal ne
+     répond pas) ; « Bot Discord déconnecté du vocal : il réessaie » dans le journal du live ;
+   - liste des membres chargée une seule fois par serveur (avant : à chaque rôle modifié) ;
+   - moteur : une phrase Discord est aussi coupée quand la personne qui parle change (`discord_lines(words, speakers)`) ;
+   - éditeur : « (ne joue pas dans cette partie) » pour un pote connu absent de la partie, sinon « (choisis qui c'est :
+     Sklip le retiendra) » ;
+   - nom « Sklip » imposé (c'est à ce nom que les bots se reconnaissent) : tuto, guide, et avertissement dans Réglages
+     si le bot s'appelle autrement. Le partage par le relais (bot d'un autre nom) reste pour plus tard.
+8. **Pseudo du streamer vérifié avec les tableaux des joueurs** — live du 06/12 : « Perte » lu dans le fil des kills au
+   lieu de SkyjoyTGG (Sky pouvait apparaître comme son propre coéquipier). `killfeed.check_player` : un pseudo absent
+   de tous les tableaux (ressemblance, pas égalité) est remplacé par le joueur présent dans le plus de parties (au
+   moins deux, seul à ce nombre), sinon rien ; « PERTE » ajouté aux mots ignorés. Session du 06/12 corrigée à la main
+   (copie : `session.avant-pseudo.json`).
+9. **Phrases Discord dont le bot connaît l'auteur cochées d'office** (agent trouvé) ; pas si « Mates » est coupé pour
+   tout le montage. Transcription limitée aux moments où parlent les potes : pas faite — Whisper saute déjà les
+   silences (`vad_filter`), le gain serait faible, et les potes sans le rôle « Sklip » ne seraient plus transcrits.
+10. **Vocal partagé par le serveur Sklip** (Sky : « Oui, fais-le ») — deux streamers Sklip dans le même vocal : un seul
+    bot entre. Il dépose toutes les 20 s « qui parle quand » sur le tableau du salon (`POST /v1/voice/<room>`, room =
+    sha256 de « sklip-voice:serveur:salon »), y compris son propre streamer (pas écrit dans son speakers.json : sa voix
+    n'est pas dans sa piste Discord, mais elle est dans celle de l'autre). Le Sklip resté dehors note quand il était
+    bloqué et, 40 s après la fin de son enregistrement (pendant l'attente Twitch), relit le tableau pour ces moments
+    (`GET`, sans sa propre voix) et l'ajoute à speakers.json (`shared: <pseudo Twitch>`) avant l'analyse. Heures
+    recalées sur l'horloge du serveur (PC décalés). Jamais de son ; effacé au bout de 2 jours ; lisible par un Sklip
+    connecté à Twitch qui connaît les identifiants du serveur et du salon Discord. Sans Twitch : rien de partagé (dit
+    dans Réglages et le journal). Nouvelle table `voice` créée toute seule : il faut juste redéployer le serveur
+    (`cd relay` puis `npx wrangler deploy`). Vérifié avec le vrai serveur en local (D1).
+11. **Avant publication : bugs anticipés et corrigés** (Sky : « anticipe les bugs possibles… avant de publier ») :
+    - deux streamers qui lancent l'enregistrement ensemble : les deux bots entraient puis se chassaient en boucle.
+      Maintenant un bot déjà dans le salon y reste ; à deux dedans, le plus petit identifiant Discord reste (même calcul
+      des deux côtés) ;
+    - erreur en entrant dans le vocal : le bot restait « en cours de connexion » pour toujours sur ce serveur ;
+    - vocal qui ne répond jamais : un avertissement dans le journal la 1re fois seulement, essais espacés (30 s → 5 min) ;
+    - modules Discord absents (installation abîmée, antivirus) : message « réinstalle Sklip » au lieu de « Connexion… »
+      sans fin ;
+    - dépôt sur le serveur Sklip : serveur pas à jour (404) → plus d'essai ni de messages à répétition ; coupure
+      internet → les notes sont renvoyées une fois au dépôt suivant ;
+    - serveur : pseudos Discord coupés sans moitié d'emoji ; la relecture ne lit que les dépôts utiles (après le début
+      du moment bloqué), plus rapide sur un long live.
+    Restent connus : notes non relues si Sklip est fermé dans les 40 s après la fin de l'enregistrement.

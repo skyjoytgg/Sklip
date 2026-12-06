@@ -455,3 +455,80 @@ test('cases à cocher : décocher sort le clip de la timeline, recocher le remet
   p = m.toggleMoment(p, d, true);
   assert.strictEqual(p.clips[p.clips.length - 1].moments[0].type, 'raid');
 });
+
+test('« Mates » : affiche ou cache toutes les répliques des coéquipiers, et le choix suit au montage suivant', () => {
+  let p = m.createProject({ streamDuration: 1000 });
+  p = m.addMoment(p, { type: 'kill', t: 100 });
+  p = m.addMoment(p, { type: 'ace', t: 300 });
+  const v = (t, text) => ({ agent: 'jett', name: 'Jett', start: t, end: t + 2, text, on: false, auto: true });
+  p = m.updateClip(p, p.clips[0].id, { voices: [v(98, 'il est là'), v(101, '')] });
+  p = m.updateClip(p, p.clips[1].id, { voices: [v(299, 'bien joué')] });
+  assert.deepStrictEqual(m.voicesCount(p), { total: 2, on: 0 });
+  p = m.setAllVoices(p, true);
+  assert.deepStrictEqual(m.voicesCount(p), { total: 2, on: 2 });
+  assert.strictEqual(p.clips[0].voices[1].on, false);   // réplique sans texte : laissée
+  const next = m.carryChoices(m.setAllVoices(p, false), p);
+  assert.deepStrictEqual(m.voicesCount(next), { total: 2, on: 2 });
+});
+
+test('« Mes potes » : pseudo Valorant relié au pseudo Discord, proposé pour les phrases Discord', () => {
+  assert.strictEqual(m.normName('Noëllindra#EUW'), 'noellindra');
+  const potes = [{ discord: 'Goomsi', valorant: 'goomsii#1234' }, { discord: 'Bom', valorant: 'BOM' }];
+  const roster = [{ game: 1, players: [{ name: 'SkyjoyTGG', agent: 'n', agent_name: 'Neon' },
+    { name: 'Huzuha', agent: 'k', agent_name: 'Killjoy' }, { name: 'Goomsii', agent: 'j', agent_name: 'Jett' }] }];
+  const clip = { start: 0, end: 10, moments: [{ type: 'kill', t: 5, meta: { game: 1 } }] };
+  const team = m.teamOf(roster, clip, 'SkyjoyTGG', potes);
+  assert.deepStrictEqual(team.map((p) => [p.name, p.discord]), [['Huzuha', undefined], ['Goomsii', 'Goomsi']]);
+  assert.strictEqual(m.rankTeam(team)[0].name, 'Goomsii');                 // les potes listés en premier
+  assert.strictEqual(m.discordGuess(team, {}).name, 'Goomsii');            // seul pote listé de la partie : proposé
+  assert.strictEqual(m.discordGuess(m.teamOf(roster, clip, 'SkyjoyTGG', []), {}), null);   // sans liste : rien
+});
+
+test('bot Discord : la phrase dont on sait qui parle reçoit tout seule l\'agent du pote', () => {
+  const potes = [{ discord: 'Goomsi', valorant: 'goomsii' }];
+  const roster = [{ game: 1, players: [{ name: 'SkyjoyTGG', agent: 'n', agent_name: 'Neon' },
+    { name: 'Huzuha', agent: 'k', agent_name: 'Killjoy' }, { name: 'Goomsii', agent: 'j', agent_name: 'Jett' }] }];
+  const mk = (voices) => ({ ...base(), clips: [{ id: 'c1', start: 0, end: 10, moments: [{ type: 'kill', t: 5, meta: { game: 1 } }], voices }] });
+  const d = (extra) => ({ src: 'discord', agent: null, name: 'Discord', start: 1, end: 2, text: 'go go', on: false, ...extra });
+  const p = mk([
+    d({ speaker: 'Goomsi 🌸', speaker_user: 'goomsi' }),          // pseudo serveur différent : nom d'utilisateur
+    d({ speaker: 'Huzuha' }),                                      // pas dans la liste, mais même pseudo qu'en jeu
+    d({ speaker: 'Inconnu' }),                                     // pas dans la partie : rien
+    d({ speaker: 'Goomsi', agent: 'x', name: 'Sage', who: 'autre' }),   // déjà choisi par le streamer : gardé
+    d({}),                                                         // bot absent : rien
+  ]);
+  const q = m.applySpeakers(p, roster, 'SkyjoyTGG', potes);
+  const v = q.clips[0].voices;
+  assert.deepStrictEqual(v.map((x) => x.who || null), ['Goomsii', 'Huzuha', null, 'autre', null]);
+  assert.deepStrictEqual([v[0].agent, v[0].name], ['j', 'Jett']);
+  assert.strictEqual(v[0].on, true);                               // sûr de qui parle : affichée d'office
+  assert.strictEqual(v[2].on, false);                              // inconnu : reste à cocher
+  const off = m.applySpeakers({ ...p, voicesAll: false }, roster, 'SkyjoyTGG', potes);
+  assert.strictEqual(off.clips[0].voices[0].on, false);            // « Mates » coupé pour tout le montage : respecté
+  assert.strictEqual(m.applySpeakers(q, roster, 'SkyjoyTGG', potes), q);   // plus rien à faire : même projet
+  const none = mk([d({})]);
+  assert.strictEqual(m.applySpeakers(none, roster, 'SkyjoyTGG', potes), none);
+});
+
+test('bot Discord : Sklip retient tout seul quel compte Discord joue sous quel pseudo', () => {
+  const potes = [{ discord: 'Goomsi', valorant: '' }];
+  const a = m.learnPote(potes, { id: '42', discord: 'Goomsi', valorant: 'Goomsii' });
+  assert.deepStrictEqual(a, [{ discord: 'Goomsi', valorant: 'Goomsii', id: '42' }]);         // ligne à la main complétée
+  assert.strictEqual(m.learnPote(a, { id: '42', discord: 'Goomsi', valorant: 'goomsii' }), a); // déjà connu
+  const b = m.learnPote(a, { id: '42', discord: 'Goomsi', valorant: 'GoomsiSmurf' });       // deuxième compte Valorant
+  assert.strictEqual(b.length, 2);
+  assert.strictEqual(m.learnPote(b, { id: '', valorant: 'x' }), b);
+  // Le pseudo serveur change (« Goomsi 🌸 ») : l'ID suffit à la retrouver.
+  const roster = [{ game: 1, players: [{ name: 'GoomsiSmurf', agent: 'j', agent_name: 'Jett' }] }];
+  const team = m.teamOf(roster, { moments: [{ type: 'kill', t: 1, meta: { game: 1 } }] }, 'Sky', b);
+  assert.strictEqual(team[0].discordId, '42');
+  assert.strictEqual(m.speakerMate(team, { src: 'discord', speaker: 'Goomsi 🌸', speaker_id: '42' }).name, 'GoomsiSmurf');
+});
+
+test('bot Discord : pote connu qui ne joue pas dans la partie', () => {
+  const potes = [{ discord: 'Goomsi', valorant: 'goomsii', id: '42' }];
+  assert.strictEqual(m.poteOfSpeaker(potes, { speaker: 'Autre pseudo', speaker_id: '42' }).valorant, 'goomsii');
+  assert.strictEqual(m.poteOfSpeaker(potes, { speaker: 'goomsi' }).id, '42');
+  assert.strictEqual(m.poteOfSpeaker(potes, { speaker: 'Inconnu', speaker_id: '7' }), null);
+  assert.strictEqual(m.poteOfSpeaker(potes, { text: 'sans bot' }), null);
+});

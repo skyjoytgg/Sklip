@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { createHandler, memoryStore, twitchValidator, MAX_PART, TTL_MS } from '../src/relay.js';
+import { createHandler, memoryStore, twitchValidator, MAX_PART, TTL_MS, VOICE_TTL_MS } from '../src/relay.js';
 
 const tokens = { 'tok-sky': 'sky', 'tok-kamel': 'kamel', 'tok-lea': 'lea' };
 function setup() {
@@ -90,4 +90,46 @@ test('jeton Twitch vérifié auprès de Twitch, seulement ceux de Sklip', async 
   assert.strictEqual(await v('mauvais'), null);
   assert.strictEqual(await v('dev:sky'), null);                   // jetons factices seulement en mode test local
   assert.strictEqual(await twitchValidator({ DEV_FAKE_AUTH: '1' }, fetchImpl)('dev:Kamel'), 'kamel');
+});
+
+const ROOM = 'a'.repeat(64);
+const span = (id, start, end, extra = {}) => ({ id, name: `n${id}`, user: `u${id}`, start, end, ...extra });
+
+test('vocal partagé : le bot dépose, l\'autre Sklip relit, à son heure', async () => {
+  const { store, call } = setup();                                  // heure du serveur : 1 000 000 ms = 1000 s
+  // Le PC de Kamel avance de 3 s : il envoie son heure (1 003 000 ms), ses prises de parole sont recalées.
+  const r = await call('tok-kamel', 'POST', `/v1/voice/${ROOM}`, { sent: 1_003_000,
+    spans: [span('111111111111111111', 1003, 1005), span('222222222222222222', 1010, 1012, { self: true }),
+      { id: 'pas-un-id', start: 1, end: 2 }, span('333333333333333333', 5, 300)] });
+  assert.deepStrictEqual(r.data, { ok: true, n: 2 });               // id invalide et parole de 5 min écartés
+  // Le PC de Sky retarde de 2 s : il voit tout 2 s plus tôt que le serveur.
+  const g = await call('tok-sky', 'GET', `/v1/voice/${ROOM}?from=990&to=1004&sent=998000`);
+  assert.strictEqual(g.status, 200);
+  assert.deepStrictEqual(g.data, [{ id: '111111111111111111', name: 'n111111111111111111', user: 'u111111111111111111',
+    start: 998, end: 1000, by: 'kamel' }]);
+  const all = await call('tok-sky', 'GET', `/v1/voice/${ROOM}?from=0&to=2000&sent=1000000`);
+  assert.strictEqual(all.data.length, 2);
+  assert.strictEqual(all.data[1].self, true);
+  assert.strictEqual((await call('tok-sky', 'GET', `/v1/voice/${'b'.repeat(64)}?from=0&to=2000&sent=1000000`)).data.length, 0);
+  assert.strictEqual(store.voice.length, 1);
+  // Nom avec emoji coupé proprement ; dépôt plus vieux que « from » - 2 min : pas relu.
+  await call('tok-kamel', 'POST', `/v1/voice/${ROOM}`, { sent: 1_000_000, spans: [span('444444444444444444', 999, 1000, { name: `${'a'.repeat(63)}🎮🎮` })] });
+  const e = await call('tok-sky', 'GET', `/v1/voice/${ROOM}?from=0&to=2000&sent=1000000`);
+  assert.strictEqual(e.data.find((x) => x.id === '444444444444444444').name, `${'a'.repeat(63)}🎮`);
+  assert.strictEqual((await call('tok-sky', 'GET', `/v1/voice/${ROOM}?from=1200&to=2000&sent=1000000`)).data.length, 0);
+});
+
+test('vocal partagé : demandes invalides refusées, effacé au bout de 2 jours', async () => {
+  const { store, call, tick } = setup();
+  assert.strictEqual((await call('tok-sky', 'POST', '/v1/voice/salon', { sent: 1_000_000, spans: [] })).status, 400);
+  assert.strictEqual((await call('tok-sky', 'POST', `/v1/voice/${ROOM}`, { sent: 1_000_000 + 2 * 86400e3, spans: [] })).status, 400);
+  assert.strictEqual((await call('tok-sky', 'POST', `/v1/voice/${ROOM}`, { sent: 1_000_000, spans: Array(301).fill(span('111111111111111111', 1, 2)) })).status, 400);
+  assert.strictEqual((await call('tok-sky', 'GET', `/v1/voice/${ROOM}?from=5&to=1`)).status, 400);
+  assert.strictEqual((await call('faux', 'GET', `/v1/voice/${ROOM}?from=0&to=1&sent=1000000`)).status, 401);
+  await call('tok-sky', 'POST', `/v1/voice/${ROOM}`, { sent: 1_000_000, spans: [span('111111111111111111', 990, 991)] });
+  tick(VOICE_TTL_MS + 1);
+  const later = 1_000_000 + VOICE_TTL_MS + 1;
+  assert.strictEqual((await call('tok-lea', 'GET', `/v1/voice/${ROOM}?from=0&to=${later}&sent=${later}`)).data.length, 0);
+  await store.purgeVoice(later - VOICE_TTL_MS);
+  assert.strictEqual(store.voice.length, 0);
 });

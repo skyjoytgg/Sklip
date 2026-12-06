@@ -150,7 +150,7 @@ def drop_menu_kills(video: str, events: list[KillEvent], frame=None) -> list[Kil
 # Sky « SkyjoyTGG » lu sur 18 images sur 20 ; Goomsii cache son pseudo (option de Valorant) : « Moi » 11 sur 20.
 NAME_SHARE = 0.4                  # lu sur au moins 40 % des images
 NAME_SAMPLES = 20
-NAME_STOP = {"ERREUR", "TIR", "PAR", "KILL", "KILLS", "SPIKE", "ROUND", "LES", "DES", "THE"}
+NAME_STOP = {"ERREUR", "TIR", "PAR", "KILL", "KILLS", "SPIKE", "ROUND", "LES", "DES", "THE", "PERTE"}
 
 
 def name_from_words(frames_words: list[set[str]]) -> str | None:
@@ -174,6 +174,27 @@ def name_from_words(frames_words: list[set[str]]) -> str | None:
             return None
         if len(k) >= 3 or k in SELF_WORDS:
             return "Moi" if k in SELF_WORDS else shown[k]
+    return None
+
+
+def check_player(player: str | None, roster: list[dict] | None) -> str | None:
+    """Pseudo lu dans le fil des kills, vérifié avec le tableau des joueurs (Sky 06/12 : « Perte » au lieu de SkyjoyTGG).
+
+    Le streamer est dans le tableau de chacune de ses parties : un pseudo absent de tous les tableaux est une erreur de
+    lecture. On prend alors le joueur présent dans le plus de parties (au moins deux, et seul à ce nombre)."""
+    if not roster or player == "Moi":
+        return player
+    games = [{name_key(p["name"]): p["name"] for p in r.get("players") or [] if p.get("name")} for r in roster]
+    games = [g for g in games if g]
+    # Ressemblance, pas égalité : le tableau lit parfois « SkyjoyTG6 » ; le pseudo du fil des kills est alors gardé.
+    if player and any(same_player(n, player) for g in games for n in g.values()):
+        return player
+    import collections
+    cnt = collections.Counter(k for g in games for k in g)
+    shown = {k: v for g in games for k, v in g.items()}
+    best = cnt.most_common(2)
+    if best and best[0][1] >= 2 and (len(best) == 1 or best[1][1] < best[0][1]):
+        return shown[best[0][0]]
     return None
 
 
