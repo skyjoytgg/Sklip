@@ -7,12 +7,12 @@ import * as S from './style-model.js';
 import { MOMENT_INFO } from './demo-data.js';
 import { api } from './api.js';
 import { Tour, EDITOR_TOUR, tourSteps } from './tour.jsx';
-import { THEMES, durationLabel } from './constants.js';
+import { THEMES, OTHER_THEMES, durationLabel } from './constants.js';
 import { chatBubbleImage, userColor } from './chat-bubble.js';
 import { CapcutButton } from './clips.jsx';
 import { voiceTextImage } from './voice-card.js';
 
-const THEME_LABELS = Object.fromEntries(THEMES.map((t) => [t.id, t.label]));
+const THEME_LABELS = Object.fromEntries([...THEMES, ...OTHER_THEMES].map((t) => [t.id, t.label]));
 
 const info = (t) => MOMENT_INFO[t] || { label: t, color: '#8a8a99' };
 // Nom d'un moment dans la frise et la liste. Fins de partie classée (Sky 26/11) : « win », « loose », « rr+15 ».
@@ -28,7 +28,9 @@ function initProject(session) {
   // Nouveau montage : ajusté aux habitudes du streamer (s'il en a), puis teaser au début, enlevable d'un clic.
   const bgm = (session.previous && session.previous.bgm) || session.bgm || undefined;   // musique libre (Réglages)
   const styled = S.applyStyle(M.createProject({ clips, streamDuration: session.stream.duration, fmt: '9x16', bgm }), session.style);
-  const p = { ...styled.project, learned: styled.changes };
+  // Clips déposés (Medal…) : où est chaque clip, pour qu'un morceau ne déborde jamais sur le voisin.
+  const parts = session.parts ? session.parts.map(({ name, start, end }) => ({ name, start, end })) : undefined;
+  const p = { ...styled.project, learned: styled.changes, ...(parts ? { parts } : {}) };
   // Vidéo YouTube : 16:9, commence par le Just Chatting (pas de teaser), sous-titres coupés (Sky 28/11).
   if (M.isLongTheme(session.theme)) return M.attachReactions(M.carryChoices(M.asYoutube(p, session.theme), session.previous), session.reactions);
   // Montage refait (durée changée, réanalyse) : tes choix de l'ancien montage sont repris.
@@ -740,11 +742,20 @@ function Timeline({ project, setProject, selected, setSelected, player, speech }
 
 // ---------- Mixeur ----------
 /** Allonger / raccourcir un clip : la vidéo du stream continue de chaque côté, on peut toujours reprendre plus large. */
-function ClipBounds({ project, setProject, clip, speech }) {
+function ClipBounds({ project, setProject, clip, speech, moments = [] }) {
   const nudge = (edge, d) => setProject(M.trimClip(project, clip.id, edge, d));
   const cut = M.cutsSentence(clip, speech);
+  const part = project.parts && M.partAt(project, (clip.start + clip.end) / 2);
+  const whole = part && clip.start <= part.start + 0.05 && clip.end >= part.end - 0.05;
   return (
     <div className="bounds">
+      {part && (
+        <div className="bounds-row part-row" title="Le clip que tu as déposé : ce morceau ne peut pas aller plus loin que lui">
+          <span>📼 {part.name || 'Clip déposé'} <span className="note">({Math.round(part.end - part.start)} s)</span></span>
+          <span className="sp" />
+          {whole ? <span className="note">Clip entier</span>
+            : <button className="btn sm ghost" title="Reprendre tout ce clip, du début à la fin" onClick={() => setProject(M.wholeClip(project, clip.id, moments))}>Clip entier</button>}
+        </div>)}
       <div className="bounds-row">
         <span>Début</span>
         <button className="btn sm ghost" title="Commencer 1 s plus tôt" onClick={() => nudge('start', -1)}>−1 s</button>
@@ -819,7 +830,7 @@ function Fader({ label, value, onChange, inherited }) {
 }
 
 // ---------- Éditeur ----------
-export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSeen = 0, onTourDone }) {
+export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSeen = 0, onTourDone, onClips }) {
   const [project, setProject] = useState(() => initProject(session));
   // « Retouché » = le streamer a changé les clips, la mise en page, les textes ou les volumes (pas juste les
   // sous-titres ou le chat lus tout seuls) : seuls ces montages servent à apprendre ses habitudes.
@@ -1044,17 +1055,20 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
         <div className="row">
           <button className="btn ghost sm" onClick={onBack}>← Retour</button>
           <div>
-            <div className="ed-title">{session.stream.title}</div>
+            <div className="ed-title">{session.stream.title}
+              {onClips && <button className="link ed-clips" onClick={onClips}
+                title="Un nouveau montage avec tes clips Medal, ShadowPlay, OBS… (tu peux aussi les glisser dans Sklip)">🎬 Montage avec mes clips…</button>}</div>
             <div className="note row nowrap">Thème :
               {onTheme ? (
                 <select value={session.theme} onChange={(e) => onTheme(e.target.value)} style={{ padding: '2px 6px' }}
                   title="« Tous les clips du live » et la vidéo YouTube (8–15 min) sont toujours proposés, même si ce live a été analysé avant">
-                  {[...new Set([...(session.themes || [session.theme]), M.ALL_THEME, ...M.LONG_THEMES])]
+                  {[...new Set(session.parts ? [session.theme] : [...(session.themes || [session.theme]), M.ALL_THEME, ...M.LONG_THEMES])]
                     .map((t) => <option key={t} value={t}>{THEME_LABELS[t] || t}</option>)}</select>
               ) : ` ${THEME_LABELS[session.theme] || session.theme}`}
               <span data-tour="duree">· Durée :</span>
               {M.isAutoLength(session.theme) ? <span style={{ whiteSpace: 'nowrap' }}
-                title={session.theme === M.ALL_THEME ? 'Tout ce que Sklip a repéré dans le live, dans l’ordre, sans limite de durée'
+                title={session.theme === M.COMPIL_THEME ? 'Un morceau par clip déposé, dans ton ordre'
+                  : session.theme === M.ALL_THEME ? 'Tout ce que Sklip a repéré dans le live, dans l’ordre, sans limite de durée'
                   : session.theme === 'youtube_partie' ? 'La meilleure partie du live, round par round, sans les temps morts (15 min au plus)'
                   : '8 à 15 min : Sklip prend tout ce qui est bien dans le live'}>
                 {' '}{durationLabel(Math.round(M.exportDuration(project)))} (auto)</span> : onRetarget ? (
@@ -1233,7 +1247,7 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
               <div className="note" style={{ marginBottom: 12 }}>
                 Dans le stream : {M.fmtTime(clip.start)} → {M.fmtTime(clip.end)} ({(clip.end - clip.start).toFixed(1)} s)
               </div>
-              <ClipBounds project={project} setProject={setProject} clip={clip} speech={session.speech} />
+              <ClipBounds project={project} setProject={setProject} clip={clip} speech={session.speech} moments={session.moments} />
               {(() => {
                 const dead = M.deadTimes(clip, session.speech);
                 if (!dead.length) return null;

@@ -1263,3 +1263,29 @@ Tests : `app/test/montage-tiktok.test.js`, `engine/tests/test_montage_tiktok.py`
 - « Certains zooms n'ont pas de sens quand quelqu'un parle sans action » (le 🎯 Zoom rythmé) → **coupé par défaut**
   (`EFFECTS.punchin.base = false`), toujours cochable dans les effets. Vérifié sur les montages du 06/12 :
   0 mouvement d'image dans un clip sans moment.
+
+### 08/12/2026 — « Montage avec mes clips » (clips Medal ou autres)
+Demande de Sky : « j'ai des clips sur Medal, je voudrais en ajouter plusieurs et à partir de ces clips faire un clip ».
+Choix de Sky : on glisse les clips dans Sklip (les chemins changent d'un PC à l'autre, le dossier Medal est réglable),
+et une case à cocher choisit « meilleur passage de chaque clip » ou « clips entiers ».
+- **Où** : glisser des vidéos n'importe où dans Sklip (voile « Lâche tes clips ici »), ou bouton « 🎬 Montage avec mes
+  clips… » (Accueil, onglet Montage sans live ouvert, en-tête de l'éditeur). « Choisir des clips… » retient le dossier.
+- **Fenêtre** (`renderer/drop-clips.jsx`) : miniatures, ordre par date puis ↑ ↓ à la main, ✕, case « Garder seulement
+  le meilleur passage de chaque clip » (cochée par défaut), « Faire le montage (N clips) ».
+- **Moteur** (`engine/sklip_engine/compil.py`) : `assemble` met les clips bout à bout dans une vidéo de travail
+  (1920×1080, 60 i/s, son 48 kHz stéréo, silence si un clip n'a pas de son, fichiers illisibles laissés de côté) dans
+  `<bibliothèque>/Clips déposés/`. Les originaux ne bougent jamais. Puis analyse normale avec `compil={parts, best}` →
+  un seul thème **« Mes clips »** (`compil`), un morceau par clip (`pick_clips`).
+- Kills : un « écran de choix d'agent » dans un clip effaçait les kills à moins de 15 s… y compris ceux de la fin du clip
+  d'avant → `scan.cuts` : la règle reste à l'intérieur de chaque clip (2 kills sur 3 retrouvés dans le test).
+- **Éditeur** : `p.parts` ; un morceau ne déborde jamais sur le clip voisin (tirer les bords, ±1 s, ajuster aux phrases,
+  ajouter un moment) ; ligne « 📼 nom du clip — Clip entier » ; durée « auto » ; pas d'autres thèmes proposés.
+  Pas de webcam des réglages sur des clips sans webcam (sinon elle découpait un coin du jeu) → jeu en plein 9:16.
+- Bug trouvé en route : `retarget` plantait sur une session qui n'a que « Mes clips » (max d'une liste vide).
+- Testé de bout en bout sur 3 faux clips Medal tirés du live du 06/12 (dont un en 720p 30 i/s et un sans son) :
+  assemblage 31 s, analyse 23 s, 2 multi-kills (4 et 3 kills) trouvés, export 9:16 de 73 s en 53 s.
+- Limites : le son d'un clip Medal est déjà mélangé (pas de réglage micro / Discord / musique séparé).
+- Passe « opti, améliore, corrige » avant publication (v0.1.28) : clips au même format (Medal, mêmes réglages, 1080p)
+  **collés sans réencoder** (0,9 s au lieu de ~20 s pour 2 clips, `same_format` + concat en copie, vérifié par la durée,
+  sinon réencodage) ; miniatures en cache par empreinte du fichier ; éditeur ouvert tout seul seulement si tu n'es pas
+  déjà en train de monter ; annulation : vidéo de travail et assemblage commencé supprimés.

@@ -10,6 +10,10 @@ export const THEMES = [
   { id: 'youtube', label: 'Vidéo YouTube (8–15 min)' },
   { id: 'youtube_partie', label: 'Vidéo YouTube : une partie' },
 ];
+// Thèmes qui ne se choisissent pas dans les réglages (seulement leur nom dans l'éditeur).
+export const OTHER_THEMES = [
+  { id: 'compil', label: 'Mes clips' },     // montage fait avec des clips déposés (Medal ou autres)
+];
 
 export const MODES = {
   end_of_stream: 'Auto à la fin du stream',

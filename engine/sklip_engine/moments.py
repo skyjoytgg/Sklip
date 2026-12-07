@@ -76,6 +76,9 @@ THEMES["youtube_partie"] = {"label": "Vidéo YouTube : une partie", "long": True
 THEMES["tous"] = {"label": "Tous les clips du live", "all": True,
                   "types": sorted({t for k, th in THEMES.items() if not th.get("long") for t in th["types"]})}
 
+# Montage fait avec des clips déposés (Medal ou autres, Sky 07/12) : un morceau par clip, dans l'ordre (compil.py).
+THEMES["compil"] = {"label": "Mes clips", "all": True, "types": THEMES["tous"]["types"]}
+
 BESTOF_MIN_DURATION = 45 * 60    # le best-of est ajouté aux lives d'au moins 45 min…
 BESTOF_MIN_MOMENTS = 10          # … qui ont au moins 10 moments
 

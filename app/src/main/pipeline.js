@@ -68,9 +68,12 @@ const needsVoiceRefresh = (s) => !!s && !!s.video && ((s.voice_v || 0) < VOICE_V
 
 function editorSession(session, theme, { cam, tracks } = {}) {
   const th = session.clips[theme] ? theme : session.themes[0];
-  const picked = pickCam(cam, session.cam_detected);
+  // Clips déposés (Medal…) : pas la webcam des réglages (elle est placée pour l'image du live), seulement celle
+  // trouvée dans les clips.
+  const picked = session.parts && !session.cam_detected ? { cam: null, source: 'none' } : pickCam(cam, session.cam_detected);
   return {
     stream: { title: session.title, duration: session.duration, video: session.video, folder: session.folder },
+    parts: session.parts || null,          // clips déposés : où chaque clip se trouve dans la vidéo de travail
     theme: th, themes: session.themes, target: (session.targets || {})[th] || session.target,
     moments: session.moments, clips: session.clips[th] || [],
     cam: picked.cam, camSource: picked.source, camDetected: session.cam_detected || null,

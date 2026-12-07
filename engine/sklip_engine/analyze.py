@@ -153,10 +153,13 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
                    hud: Hud | None = None, capture: dict | None = None, partial_scans: list[str] | None = None,
                    record_started_at: float | None = None, segments: list[dict] | None = None, progress=None,
                    chat: list[dict] | None = None, agents_dir: str | None = None,
-                   known_tracks: dict | None = None, on_folder=None) -> dict:
+                   known_tracks: dict | None = None, on_folder=None, compil: dict | None = None) -> dict:
     """Analyse `video` et prépare le dossier du stream. Renvoie la session (aussi écrite dans session.json).
-    `on_folder(chemin)` : appelé dès que le dossier est choisi (l'appli le note pour reprendre après une interruption)."""
+    `on_folder(chemin)` : appelé dès que le dossier est choisi (l'appli le note pour reprendre après une interruption).
+    `compil` : {parts, best} pour une vidéo faite de clips déposés (compil.py) → un seul thème « Mes clips »."""
     themes = [t for t in (themes or ["kills"]) if t in THEMES] or ["kills"]
+    if compil:
+        themes = ["compil"]
     if folder is None:
         folder = create_stream_folder(root, title, date.fromisoformat(day) if day else None)["path"]
     if on_folder:
@@ -169,7 +172,7 @@ def analyze_stream(video: str, root: str, title: str, themes: list[str] | None =
     try:
         return _analyze(video, root, title, themes, target, extra_moments, extra_stats, folder, scan, hud, capture,
                         partial_scans, record_started_at, segments, chat, agents_dir, known_tracks, cache, duration,
-                        stages)
+                        stages, compil)
     finally:
         stages.close()
 
@@ -223,7 +226,8 @@ def _plan(duration, cache, partial_scans, capture, known_tracks, chat, agents_di
 
 
 def _analyze(video, root, title, themes, target, extra_moments, extra_stats, folder, scan, hud, capture,
-             partial_scans, record_started_at, segments, chat, agents_dir, known_tracks, cache, duration, stages):
+             partial_scans, record_started_at, segments, chat, agents_dir, known_tracks, cache, duration, stages,
+             compil=None):
     step = stages.start
     # Points de sauvegarde : étape en cours, essais, étapes sautées ; transcriptions gardées passage par passage.
     from . import __version__
@@ -269,6 +273,8 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
         scan.save(scan_file)
         import shutil
         shutil.rmtree(os.path.join(cache, "scan-parts"), ignore_errors=True)   # scan.npz complet : plus utiles
+    if compil:                                  # clips déposés : où commence chaque clip (voir find_kills)
+        scan.cuts = [float(p["start"]) for p in compil["parts"][1:]]
     # Les kills (relecture fine, menu d'achat, couteau) et le pseudo du streamer : en parallèle de la suite.
     kills_job = pool.submit(_kill_events, video, scan, cache)
     ck.end("image")
@@ -336,14 +342,14 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
 
     # Long live avec beaucoup de moments : un « Best-of du live » de 60 s en plus des thèmes choisis.
     from .moments import BESTOF_MIN_DURATION, BESTOF_MIN_MOMENTS
-    if "bestof" not in themes and duration >= BESTOF_MIN_DURATION and len(moments) >= BESTOF_MIN_MOMENTS:
+    if not compil and "bestof" not in themes and duration >= BESTOF_MIN_DURATION and len(moments) >= BESTOF_MIN_MOMENTS:
         themes = themes + ["bestof"]
-    if "youtube" not in themes and duration >= BESTOF_MIN_DURATION and len(moments) >= BESTOF_MIN_MOMENTS:
+    if not compil and "youtube" not in themes and duration >= BESTOF_MIN_DURATION and len(moments) >= BESTOF_MIN_MOMENTS:
         themes = themes + ["youtube"]          # vidéo YouTube 8–15 min (Sky 28/11 : exportée toute seule elle aussi)
     if "youtube_partie" not in themes and "youtube" in themes and rounds:
         themes = themes + ["youtube_partie"]   # … et « une partie » racontée round par round (Sky 28/11)
     from .moments import MATE_TYPES, REACTIONS_MIN
-    if "reactions" not in themes and sum(m.type in MATE_TYPES for m in moments) >= REACTIONS_MIN:
+    if not compil and "reactions" not in themes and sum(m.type in MATE_TYPES for m in moments) >= REACTIONS_MIN:
         themes = themes + ["reactions"]        # les clutchs / aces des mates et la réaction du streamer
 
     def theme_moments(th):
@@ -353,6 +359,9 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
 
     targets = {th: target_for(target, th) for th in themes}      # durée par thème (Kills 1 min, Best-of 5 min…)
     def pick(th):
+        if th == "compil":                         # clips déposés : un morceau par clip, dans l'ordre
+            from .compil import pick_clips
+            return pick_clips(moments, compil["parts"], compil.get("best", True))
         if THEMES[th].get("long"):                 # vidéo YouTube 8–15 min
             from .youtube import pick_theme
             return pick_theme(th, moments, rounds, deaths, segments, hud_segs, duration, speech)
@@ -465,6 +474,9 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
         # Étapes sautées par le filet de sécurité (elles plantaient) : [{step, label, reason}], dit dans l'appli.
         "skipped_steps": ck.skipped(),
     }
+    if compil:                                # clips déposés : d'où vient chaque morceau, et le choix « meilleur passage »
+        session["parts"] = compil["parts"]
+        session["compil_best"] = bool(compil.get("best", True))
     with open(os.path.join(folder, "session.json"), "w", encoding="utf-8") as f:
         json.dump(session, f, ensure_ascii=False, indent=1)
     with open(os.path.join(folder, "stats.json"), "w", encoding="utf-8") as f:
@@ -664,7 +676,11 @@ def retarget(folder: str, theme: str, target: float, progress=None) -> dict:
     pool = in_scene(moments, kind, segments, hud_segs) if kind else moments
     speech = [tuple(s) for s in session.get("speech") or []]
     report(0.1, "Choix des clips")
-    if THEMES[theme].get("long"):
+    if theme == "compil":
+        from .compil import pick_clips
+        chosen = pick_clips(moments, session.get("parts") or [{"start": 0, "end": duration}],
+                            bool(session.get("compil_best", True)))
+    elif THEMES[theme].get("long"):
         from .youtube import pick_theme
         chosen = pick_theme(theme, moments, rounds, session.get("deaths") or [], segments, hud_segs, duration, speech)
     else:
@@ -703,8 +719,9 @@ def retarget(folder: str, theme: str, target: float, progress=None) -> dict:
     if theme not in session.get("themes", []):          # ex. vidéo YouTube demandée sur un live déjà analysé
         session["themes"] = [*session.get("themes", []), theme]
     session["targets"] = {**(session.get("targets") or {}), theme: float(target)}
-    session["target"] = max(v for k, v in session["targets"].items()
-                            if not THEMES.get(k, {}).get("long") and not THEMES.get(k, {}).get("all"))
+    session["target"] = max((v for k, v in session["targets"].items()
+                             if not THEMES.get(k, {}).get("long") and not THEMES.get(k, {}).get("all")),
+                            default=float(target))       # « Mes clips » seul (clips déposés)
     with open(os.path.join(folder, "session.json"), "w", encoding="utf-8") as f:
         json.dump(session, f, ensure_ascii=False, indent=1)
     report(1.0, "Terminé")

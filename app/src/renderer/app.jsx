@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from './api.js';
 import { Editor } from './editor.jsx';
@@ -19,6 +19,7 @@ import { LivesPage } from './lives.jsx';
 import { SceneTypes } from './scene-types.jsx';
 import { BugReportButton, ReceivedReports } from './bug-report.jsx';
 import { percent, remaining } from './analysis-progress.js';
+import { DropClips, DropVeil, useClipDrop } from './drop-clips.jsx';
 
 /** Rafraîchit l'affichage toutes les `ms` (temps restant qui défile). */
 function useTick(on, ms = 10000) {
@@ -110,7 +111,7 @@ function Sidebar({ page, setPage, obs, analysis = {} }) {
   );
 }
 
-function Accueil({ settings, setSettings, obs, analysis, openSession, setPage }) {
+function Accueil({ settings, setSettings, obs, analysis, openSession, setPage, onClips }) {
   const [job, setJob] = useState(null);
   const [error, setError] = useState(null);
   const [version, setVersion] = useState('');
@@ -173,9 +174,11 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage })
       </div>
       <div className="row">
         <button className="btn" onClick={analyse} disabled={!!running}>Analyser une vidéo…</button>
+        <button className="btn ghost" onClick={onClips} title="Tes clips Medal, ShadowPlay, OBS… mis bout à bout en un montage">🎬 Montage avec mes clips…</button>
         {settings.lastSessionFolder && <button className="btn ghost" onClick={() => openSession(settings.lastSessionFolder)}>Ouvrir le dernier stream</button>}
       </div>
-      <p className="note">Après un live, Sklip analyse tout seul ton enregistrement OBS (sauf en mode manuel). Une VOD Twitch téléchargée s'ouvre avec « Analyser une vidéo ».</p>
+      <p className="note">Après un live, Sklip analyse tout seul ton enregistrement OBS (sauf en mode manuel). Une VOD Twitch téléchargée s'ouvre avec « Analyser une vidéo ».
+        Tes clips Medal (ou autres) : glisse-les n'importe où dans Sklip.</p>
       {stopped && (
         <div className="card interrupted" style={{ marginTop: 20 }}>
           <div><b>{stopped.failed ? 'Analyse échouée' : 'Analyse interrompue'}</b> — {stopped.title || 'ta vidéo'}</div>
@@ -406,15 +409,19 @@ function Reglages({ settings, setSettings }) {
   );
 }
 
-function NoSession({ settings, openSession, setPage }) {
+function NoSession({ settings, openSession, setPage, onClips }) {
   return (
     <div style={{ padding: '28px 34px' }}>
       <h1>Montage</h1>
-      <p className="sub">Aucun stream analysé pour l'instant.</p>
+      <p className="sub">Aucun stream ouvert pour l'instant.</p>
       <div className="row">
         {settings.lastSessionFolder && <button className="btn" onClick={() => openSession(settings.lastSessionFolder)}>Ouvrir le dernier stream</button>}
         <button className="btn ghost" onClick={() => setPage('accueil')}>Analyser une vidéo</button>
       </div>
+      <button className="dc-zone big" onClick={onClips}>
+        <div>🎬 <b>Montage avec mes clips</b></div>
+        <div className="note">Glisse ici tes clips Medal, ShadowPlay, OBS… (plusieurs d'un coup) ou clique pour les choisir.</div>
+      </button>
     </div>);
 }
 
@@ -428,6 +435,24 @@ function App() {
   sessionRef.current = session;
   const [analysis, setAnalysis] = useState({ running: false });
   const [ready, setReady] = useState(null);     // montages prêts après un live
+  // Clips déposés (Medal…, Sky 07/12) : glissés n'importe où dans Sklip → fenêtre « Faire un montage avec mes clips ».
+  const [dropIn, setDropIn] = useState(null);   // { files } : fenêtre ouverte (files = clips à ajouter)
+  const onDropped = useCallback((files) => setDropIn({ files }), []);
+  const dragging = useClipDrop(onDropped);
+  const openClips = () => setDropIn({ files: [] });
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const startCompil = async (files, best) => {
+    setDropIn(null);
+    setPage('accueil');                          // l'avancement s'affiche sur l'accueil, comme une analyse
+    try {
+      const r = await api.compilStart(files, best);
+      // Prêt : ouvert dans l'éditeur, sauf si tu es en train de monter autre chose (la bannière « prêts » le propose).
+      if (r && r.folder && pageRef.current !== 'montage') await openSession(r.folder, 'compil');
+    } catch (e) {
+      if (!/annulée/.test(String(e.message || e))) window.alert(`Le montage avec tes clips a échoué : ${e.message || e}`);
+    }
+  };
   const openSession = async (folder, theme) => {
     const s = await api.editorSession(folder, theme);
     if (s) { setSession({ ...s, folderKey: folder }); setPage('montage'); }
@@ -442,7 +467,7 @@ function App() {
     api.obsCurrent().then((s) => s && setObs((o) => ({ ...o, ...s })));
     const offs = [
       api.onAnalysisState((s) => setAnalysis(s)),
-      api.onEngineProgress((p) => p.command === 'analyze' && setAnalysis((a) => (a.running ? { ...a, ...p } : a))),
+      api.onEngineProgress((p) => (p.command === 'analyze' || p.command === 'assemble') && setAnalysis((a) => (a.running ? { ...a, ...p } : a))),
       api.onAnalysisDone((d) => { setReady(d); api.getSettings().then(setSettings); }),
       // Ancien live mis à jour en arrière-plan (rires / cris, Discord) : la liste des moments et les clips proposés
       // changent, le montage en cours non.
@@ -471,6 +496,8 @@ function App() {
   return (
     <div className="app">
       <Sidebar page={page} setPage={setPage} obs={obs} analysis={analysis} />
+      {dragging && <DropVeil />}
+      {dropIn && <DropClips incoming={dropIn} onClose={() => setDropIn(null)} onStart={startCompil} />}
       {news && news.includes('bot-discord') && (() => {
         const close = async () => { setNews([]); setSettings(await api.updateSettings({ newsSeen: allNewsSeen() })); };
         return <BotTuto onClose={close} onSetup={() => {
@@ -480,8 +507,8 @@ function App() {
       })()}
       <main className={page === 'montage' ? 'full' : ''}>
         {page === 'clips' && <Clips setPage={setPage} />}
-        {page === 'montage' && !session && <NoSession settings={settings} openSession={openSession} setPage={setPage} />}
-        {page === 'montage' && session && <Editor key={`${session.stream.folder}|${session.theme}|${session.target}`} session={session} onBack={() => setPage('accueil')}
+        {page === 'montage' && !session && <NoSession settings={settings} openSession={openSession} setPage={setPage} onClips={openClips} />}
+        {page === 'montage' && session && <Editor key={`${session.stream.folder}|${session.theme}|${session.target}`} session={session} onBack={() => setPage('accueil')} onClips={openClips}
           onTheme={(th) => openSession(session.folderKey, th)}
           onRetarget={async (secs) => {
             try {
@@ -496,7 +523,7 @@ function App() {
           <div className="ready">🎬 <b>Tes montages sont prêts</b> — {ready.title} ({ready.stats?.kills ?? 0} kills)
             <button className="btn sm" onClick={() => { openSession(ready.folder); setReady(null); }}>Ouvrir l'éditeur</button>
             <button className="link" onClick={() => setReady(null)}>Plus tard</button></div>)}
-        {page === 'accueil' && <Accueil settings={settings} setSettings={setSettings} obs={obs} analysis={analysis} openSession={openSession} setPage={setPage} />}
+        {page === 'accueil' && <Accueil settings={settings} setSettings={setSettings} obs={obs} analysis={analysis} openSession={openSession} setPage={setPage} onClips={openClips} />}
         {page === 'lives' && <LivesPage openSession={openSession} />}
         {page === 'historique' && <Historique openSession={openSession} />}
         {page === 'reglages' && <Reglages settings={settings} setSettings={setSettings} />}

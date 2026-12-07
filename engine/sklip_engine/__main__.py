@@ -214,7 +214,13 @@ def cmd_analyze(p):
                           p.get("day"), capture=p.get("capture"), record_started_at=p.get("record_started_at"),
                           partial_scans=p.get("partial_scans"), segments=p.get("segments"), chat=p.get("chat"), agents_dir=p.get("agents_dir"),
                           known_tracks=p.get("known_tracks"), progress=lambda f, msg: emit("progress", fraction=round(f, 3), message=msg),
-                          on_folder=lambda path: emit("folder", path=path))
+                          on_folder=lambda path: emit("folder", path=path), compil=p.get("compil"))
+
+
+def cmd_assemble(p):
+    """Clips déposés (Medal ou autres) mis bout à bout dans une vidéo de travail (voir compil.py)."""
+    from .compil import assemble
+    return assemble(p["files"], p["out"], progress=lambda f, msg: emit("progress", fraction=round(f, 3), message=msg))
 
 
 def cmd_refresh_voice(p):
@@ -316,6 +322,7 @@ COMMANDS = {
     "select": cmd_select,
     "retarget": cmd_retarget,
     "refresh-voice": cmd_refresh_voice,
+    "assemble": cmd_assemble,
     "sfx": cmd_sfx,
     "render": cmd_render,
     "thumbnail": make_thumbnail,

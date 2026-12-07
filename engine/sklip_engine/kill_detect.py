@@ -274,6 +274,11 @@ def find_kills(scan: Scan, banner_on: float = BANNER_ON, peak_min: float = BANNE
     segs = _segments(scan.banner >= banner_on)
     noisy = [scan.t[i] for i, j in segs if (j - i) / scan.fps > max_dur]
     noisy += [scan.t[j - 1] for i, j in segs if (j - i) / scan.fps > max_dur]
+    # Vidéo faite de clips déposés (compil.py) : un écran de choix d'agent dans un clip n'efface pas les kills du
+    # clip voisin (Sky 07/12 : 2 kills sur 3 perdus à la fin d'un clip Medal).
+    cuts = sorted(getattr(scan, "cuts", None) or [])
+    import bisect
+    clip_of = (lambda x: bisect.bisect_right(cuts, float(x))) if cuts else (lambda x: 0)
     events: list[KillEvent] = []
     for i, j in segs:
         dur = (j - i) / scan.fps
@@ -281,7 +286,7 @@ def find_kills(scan: Scan, banner_on: float = BANNER_ON, peak_min: float = BANNE
         t = float(scan.t[i])
         if not (min_dur <= dur <= max_dur) or peak < peak_min:
             continue
-        if any(abs(t - x) <= noisy_margin for x in noisy):
+        if any(abs(t - x) <= noisy_margin and clip_of(x) == clip_of(t) for x in noisy):
             continue
         spectating = float(np.median(scan.spectate[i:j])) >= spectate_on
         # Kills enchaînés : l'emblème « redémarre » (score qui chute sous la moitié puis remonte).

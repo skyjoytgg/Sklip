@@ -38,6 +38,7 @@ const precheck = require('./precheck');
 const storage = require('./storage');
 const { createQueue, createPauser } = require('./analysis-control');
 const discordBotLib = require('./discord-bot');
+const compilLib = require('./compil');
 
 let win = null;
 let obs = null;
@@ -223,7 +224,7 @@ async function engine(command, params = {}) {
         if (command === 'analyze' && analysisRunning) { analysisRunning.folder = p.path; pending.update({ folder: p.path }); }
         return;
       }
-      if (command === 'analyze' && analysisRunning) Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
+      if ((command === 'analyze' || command === 'assemble') && analysisRunning) Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
       // Chaque nouvelle étape de l'analyse dans le journal (rapport du 30/11 : une analyse jamais finie chez un pote,
       // sans savoir à quelle étape elle bloquait).
       const stage = String(p.message || '').replace(/\s*[\d.,]+\s*%.*$/, '').replace(/\s*\(.*\)$/, '').slice(0, 80);
@@ -232,12 +233,12 @@ async function engine(command, params = {}) {
         log.info(`Analyse : ${stage} (${Math.round((p.fraction || 0) * 100)} %, ${Math.round((Date.now() - t0) / 1000)} s)`);
       }
       send('engine:progress', { command, ...p });
-    }, command === 'analyze' ? (pid) => analysisPause.attach(pid) : undefined);
-    if (command === 'analyze') analysisPause.detach();
+    }, command === 'analyze' || command === 'assemble' ? (pid) => analysisPause.attach(pid) : undefined);
+    if (command === 'analyze' || command === 'assemble') analysisPause.detach();
     log.info(`Moteur : ${command} terminé en ${Math.round((Date.now() - t0) / 1000)} s`);
     return r;
   } catch (e) {
-    if (command === 'analyze') analysisPause.detach();
+    if (command === 'analyze' || command === 'assemble') analysisPause.detach();
     log.error(`Moteur : ${command} a échoué :`, e);
     throw e;
   }
@@ -299,6 +300,7 @@ async function runAnalysisNow(video, rec = {}) {
       chat: extras.chat && extras.chat.length ? extras.chat : undefined,
       agents_dir: agentsDir || undefined,
       folder: rec.folder || undefined,               // reprise : même dossier, ce qui est fait n'est pas refait
+      compil: rec.compil || undefined,               // clips déposés : un morceau par clip (thème « Mes clips »)
     });
     settings.update({ lastSessionFolder: session.folder });
     if (friendService && rec.start) friendService.requestForSession(session).catch((e) => log.warn('Amis :', e));
@@ -346,6 +348,43 @@ async function runAnalysisNow(video, rec = {}) {
     analysisRunning = null;
     pushAnalysisState();
   }
+}
+
+/**
+ * Clips déposés (Medal, ShadowPlay, OBS… — Sky 07/12) : mis bout à bout dans une vidéo de travail (bibliothèque
+ * Sklip, dossier « Clips déposés »), puis analysés comme un live → thème « Mes clips », un morceau par clip.
+ * `best` : garder seulement le meilleur passage de chaque clip (sinon les clips entiers). Les originaux ne bougent pas.
+ */
+function runCompil(files, best = true) {
+  const list = compilLib.inspect(files).map((c) => c.path);
+  if (!list.length) throw new Error('Aucune vidéo parmi les fichiers choisis.');
+  const title = compilLib.compilTitle();
+  return analysisQueue.add(title, async () => {
+    if (quitting) throw new Error('Sklip se ferme');
+    analysisRunning = { video: list[0], title, startedAt: Date.now(), fraction: 0, folder: null, message: `Assemblage de ${list.length} clip(s)` };
+    pushAnalysisState();
+    let a;
+    const out = compilLib.workVideo(libraryRoot());
+    try {
+      a = await engine('assemble', { files: list, out });
+    } catch (e) {
+      const stopped = cancelling;
+      cancelling = false;
+      analysisRunning = null;
+      pushAnalysisState();
+      try { fs.rmSync(`${out}.part.mp4`, { force: true }); } catch { /* occupé */ }   // assemblage commencé
+      throw stopped ? new Error('Analyse annulée') : e;
+    }
+    if (a.skipped && a.skipped.length) log.warn(`Clips illisibles laissés de côté : ${a.skipped.map((f) => path.basename(f)).join(', ')}`);
+    log.info(`Clips déposés : ${a.parts.length} assemblé(s) → ${a.video}`);
+    try {
+      return await runAnalysisNow(a.video, { title, compil: { parts: a.parts, best: best !== false } });
+    } catch (e) {
+      // Annulée : la vidéo de travail ne sert plus (échec : gardée, « Relancer l'analyse » en a besoin).
+      if (/annulée/.test(String(e && e.message))) { try { fs.rmSync(a.video, { force: true }); } catch { /* occupé */ } }
+      throw e;
+    }
+  });
 }
 
 /** Export automatique après l'analyse d'un live (en arrière-plan, ne bloque pas la fin de l'analyse). */
@@ -1081,6 +1120,27 @@ app.whenReady().then(() => {
     es.bgm = settings.get().music || null;           // musique libre ajoutée par défaut aux nouveaux montages
     return es;
   }
+  // Clips déposés : infos des fichiers (glissés ou choisis), aperçu, et lancement du montage.
+  ipcMain.handle('compil:inspect', (_e, files) => compilLib.inspect(Array.isArray(files) ? files : []));
+  ipcMain.handle('compil:start', (_e, files, best) => runCompil(Array.isArray(files) ? files : [], best));
+  ipcMain.handle('compil:thumb', async (_e, file) => {
+    if (!compilLib.isVideo(file) || !fs.existsSync(file)) return null;
+    const st = fs.statSync(file);       // même fichier modifié : nouvelle miniature
+    const key = require('node:crypto').createHash('sha1').update(`${path.resolve(file).toLowerCase()}|${st.size}|${st.mtimeMs}`).digest('hex');
+    const out = path.join(app.getPath('temp'), 'sklip-clips', `${key}.jpg`);
+    if (!fs.existsSync(out)) {
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      try { await engine('thumb', { video: file, t: 1, out }); } catch { return null; }
+    }
+    try { return `data:image/jpeg;base64,${fs.readFileSync(out).toString('base64')}`; } catch { return null; }
+  });
+  ipcMain.handle('dialog:openVideos', async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], defaultPath: settings.get().clipsDir || undefined,
+      title: 'Choisis tes clips (Medal ou autres)', filters: [{ name: 'Vidéos', extensions: compilLib.VIDEO_EXT }] });
+    if (r.canceled || !r.filePaths.length) return [];
+    settings.update({ clipsDir: path.dirname(r.filePaths[0]) });     // la prochaine fois, le même dossier
+    return r.filePaths;
+  });
   ipcMain.handle('dialog:openVideo', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'],
       filters: [{ name: 'Vidéos', extensions: ['mkv', 'mp4', 'mov', 'flv'] }] });

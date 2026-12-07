@@ -600,3 +600,24 @@ h1 .update-check { margin-left: 12px; font-size: 13px; font-weight: 400; vertica
 /* Titres accroche proposés (Sky 07/12) */
 .hook-ideas { gap: 6px; margin: 0 0 8px 24px; flex-wrap: wrap; }
 .hook-ideas .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Montage avec mes clips (clips déposés : Medal…, Sky 07/12) */
+.drop-veil { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; pointer-events: none;
+  background: rgba(14,14,18,.78); border: 3px dashed var(--violet); font-size: 22px; font-weight: 700; text-align: center; }
+.drop-veil .note { font-size: 14px; font-weight: 400; margin-top: 4px; }
+.modal.drop-clips { width: 640px; max-height: 88vh; overflow: auto; }
+.modal.drop-clips h2 { margin: 0 0 6px; font-size: 18px; }
+.dc-zone { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; margin: 14px 0; padding: 18px;
+  border: 2px dashed var(--line); border-radius: 10px; background: var(--panel-2); color: var(--text); text-align: center; }
+.dc-zone.big { flex-direction: column; gap: 4px; width: 100%; max-width: 560px; margin-top: 26px; padding: 30px; cursor: pointer; font-size: 16px; }
+.dc-zone.big:hover { border-color: var(--violet); background: rgba(145,70,255,.08); }
+.dc-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dc-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
+.dc-num { width: 20px; text-align: center; color: var(--violet-2); font-weight: 700; }
+.dc-thumb { width: 96px; height: 54px; object-fit: cover; border-radius: 5px; background: #000; flex: none; }
+.dc-thumb.empty { display: grid; place-items: center; font-size: 20px; }
+.dc-name { flex: 1; min-width: 0; }
+.dc-name > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-best { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; }
+.ed-clips { margin-left: 12px; font-size: 12px; font-weight: 400; }
+.part-row { margin-bottom: 6px; }

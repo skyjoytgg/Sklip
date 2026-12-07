@@ -123,7 +123,33 @@ const YT_OUTRO = 15;              // youtube.OUTRO_DUR
 const isLongTheme = (theme) => LONG_THEMES.includes(theme);
 // « Tous les clips du live » (Sky 30/11) : pas de durée à choisir, tout ce que Sklip a repéré.
 const ALL_THEME = 'tous';
-const isAutoLength = (theme) => isLongTheme(theme) || theme === ALL_THEME;
+const COMPIL_THEME = 'compil';     // « Mes clips » : montage fait avec des clips déposés (Medal…, Sky 07/12)
+const isAutoLength = (theme) => isLongTheme(theme) || theme === ALL_THEME || theme === COMPIL_THEME;
+
+// ---------- Clips déposés (Medal ou autres, Sky 07/12) ----------
+// Les clips sont bout à bout dans une vidéo de travail : p.parts = [{ name, start, end }] dit où est chacun.
+// Un morceau du montage ne déborde jamais sur le clip d'à côté (ce serait un autre moment, une autre partie).
+/** Le clip déposé qui contient l'instant t (temps de la vidéo de travail), ou null. */
+function partAt(p, t) {
+  return (p.parts || []).find((x) => x.start <= t && t < x.end) || null;
+}
+/** Bords [start, end] gardés dans le clip déposé qui contient `ref` (sans clips déposés : inchangés). */
+function clampToPart(p, ref, start, end) {
+  const part = partAt(p, ref);
+  if (!part) return { start, end };
+  const s = Math.max(part.start, start);
+  const e = Math.min(part.end, end);
+  // Trop court une fois rogné : au moins MIN_CLIP (ou tout le clip déposé s'il est plus court).
+  return { start: round(Math.max(part.start, Math.min(s, part.end - MIN_CLIP))), end: round(Math.min(part.end, Math.max(e, part.start + MIN_CLIP))) };
+}
+/** « Clip entier » : le morceau reprend tout son clip déposé (avec tous ses moments). */
+function wholeClip(p, id, moments = []) {
+  const c = p.clips.find((x) => x.id === id);
+  const part = c && partAt(p, (c.start + c.end) / 2);
+  if (!part) return p;
+  const ms = (moments || []).filter((m) => m.t >= part.start && m.t <= part.end);
+  return updateClip(p, id, { start: part.start, end: part.end, moments: ms.length ? ms : c.moments });
+}
 const TALK_TYPES = ['laugh', 'scream', 'chat_spike', 'raid', 'viewer_peak', 'viewer_clip', 'marker'];
 
 function asYoutube(p, theme = 'youtube') {
@@ -201,6 +227,7 @@ function trimClip(p, id, edge, delta, speech = null) {
     if (p.bpm) end = Math.min(maxEnd, start + snapDuration(end - start, p.bpm));
     else if (speech) end = Math.min(maxEnd, Math.max(start + MIN_CLIP, snapToSpeech(end, 'end', speech)));
   }
+  if (p.parts) ({ start, end } = clampToPart(p, (c.start + c.end) / 2, start, end));
   return updateClip(p, id, { start: round(start), end: round(end) });
 }
 
@@ -255,7 +282,8 @@ function fitEdges(p, speech) {
   const clips = p.clips.map((c, i) => {
     if (c.teaser || c.joined) return c;
     const next = p.clips[i + 1];
-    const e = smoothEdges(c, speech, p.streamDuration);
+    const f = smoothEdges(c, speech, p.streamDuration);
+    const e = clampToPart(p, (c.start + c.end) / 2, f.start, f.end);
     return { ...c, start: e.start, end: next && next.joined ? c.end : e.end };
   });
   return { ...p, clips };
@@ -270,6 +298,7 @@ function fitToSentences(p, id, speech) {
   if (s && start - s[0] <= SENTENCE_MAX) start = Math.max(0, s[0] - 0.15);
   const e = sentenceAt(end, speech);
   if (e && e[1] - end <= SENTENCE_MAX) end = Math.min(p.streamDuration ?? Infinity, e[1] + 0.2);
+  if (p.parts) ({ start, end } = clampToPart(p, (c.start + c.end) / 2, start, end));
   return updateClip(p, id, { start: round(start), end: round(end) });
 }
 
@@ -307,6 +336,7 @@ function addMoment(p, moment, index = null, speech = null) {
   if (p.streamDuration != null) end = Math.min(end, p.streamDuration);
   if (p.bpm) start = Math.max(0, end - snapDuration(end - start, p.bpm));
   else if (speech) ({ start, end } = smoothEdges({ start, end, moments: [moment] }, speech, p.streamDuration));
+  if (p.parts) ({ start, end } = clampToPart(p, Number(moment.t), start, end));
   // Sky 07/12 : le même passage deux fois dans le montage (un kill et le multi-kill qui le contient). Le moment
   // tombe dans un clip, ou sa fenêtre en recouvre une bonne partie : ce clip s'agrandit au lieu d'un doublon.
   const twin = p.clips.find((c) => !c.teaser && Math.min(c.end, end) - Math.max(c.start, start) >= Math.min(1, (end - start) / 2));
@@ -1408,7 +1438,7 @@ module.exports = {
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
   LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, idleSpans, tightenProject, tightSeconds, isTight, untighten,
-  smoothEdges, fitEdges, muteSubs, WHOOSH_PEAK, SFX_GAIN, SFX_LEVELS, sfxLevel, hookIdeas, wordRank, HOOK_DUR, SUB_STYLES, subStyleOf, autoHook, hookOf, hookForClips, hookCovers, afterHook, sfxForClips, chronoIndex, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
+  smoothEdges, fitEdges, muteSubs, COMPIL_THEME, partAt, clampToPart, wholeClip, WHOOSH_PEAK, SFX_GAIN, SFX_LEVELS, sfxLevel, hookIdeas, wordRank, HOOK_DUR, SUB_STYLES, subStyleOf, autoHook, hookOf, hookForClips, hookCovers, afterHook, sfxForClips, chronoIndex, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
   REACTION_MODES, PIP_POSITIONS, CUT_DURATIONS, attachReactions, setFriend, friendAt,
   chatNear, gameChatNear, gameChatFromSession, carryChoices, GAME_CHAT_COLORS, chatReadTime, isChatShown, toggleChat, moveChat, chatAt, chatPlacement, chatWidth,
   voiceShown, setVoice, setVoiceTimes, parseClock, fmtClock, addVoice, removeVoice, voiceAt, voicePlacement,

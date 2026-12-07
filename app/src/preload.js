@@ -1,5 +1,5 @@
 // Expose à l'interface une API limitée et sûre (window.sklip).
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const on = (channel) => (cb) => {
   const handler = (_e, payload) => cb(payload);
@@ -35,6 +35,12 @@ contextBridge.exposeInMainWorld('sklip', {
   liveThumb: (folder) => ipcRenderer.invoke('lives:thumb', folder),
   liveRosterRename: (folder, game, from, to) => ipcRenderer.invoke('lives:roster-rename', folder, game, from, to),
   openVideo: () => ipcRenderer.invoke('dialog:openVideo'),
+  // Clips déposés (Medal ou autres) : chemin d'un fichier glissé dans la fenêtre, choix, infos, aperçu, montage.
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return null; } },
+  openVideos: () => ipcRenderer.invoke('dialog:openVideos'),
+  compilInspect: (files) => ipcRenderer.invoke('compil:inspect', files),
+  compilThumb: (file) => ipcRenderer.invoke('compil:thumb', file),
+  compilStart: (files, best) => ipcRenderer.invoke('compil:start', files, best),
   bugReport: () => ipcRenderer.invoke('log:report'),
   sendBugReport: (note) => ipcRenderer.invoke('log:send', note),
   receivedReports: () => ipcRenderer.invoke('log:received'),
