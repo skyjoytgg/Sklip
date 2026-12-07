@@ -11,7 +11,8 @@ const round = (x) => Math.round(x * 1000) / 1000;
 /** Les effets, dans l'ordre du panneau. `base` : posés tout seuls par défaut (étape 1) ; les autres sont à cocher. */
 const EFFECTS = {
   zoom: { icon: '🔍', name: 'Zoom punch', dur: 0.5, base: true, help: 'Zoom rapide sur chaque kill, les rires et les cris' },
-  punchin: { icon: '🎯', name: 'Zoom rythmé', dur: 2, base: true, help: 'Plan resserré une phrase sur deux : l’image bouge quand tu parles' },
+  // Sky 07/12 (v0.1.26) : « des zooms qui n'ont pas de sens quand quelqu'un parle sans action » → plus par défaut.
+  punchin: { icon: '🎯', name: 'Zoom rythmé', dur: 2, base: false, help: 'Plan resserré une phrase sur deux : l’image bouge quand tu parles, même sans action' },
   shake: { icon: '📳', name: 'Tremblement', dur: 0.4, base: true, help: "L'image tremble : multi-kill, ace, cri" },
   flash: { icon: '⚡', name: 'Flash blanc', dur: 0.35, base: true, help: "Éclair blanc sur le dernier kill d'un ace ou d'un clutch" },
   zoomslow: { icon: '🔎', name: 'Zoom lent', dur: 3, base: false, help: "Zoom progressif avant le kill qui gagne un clutch" },

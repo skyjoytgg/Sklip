@@ -599,9 +599,9 @@ function afterHook(list, hook) {
 }
 
 // ---------- Bruitages (Sky 07/12) ----------
-// « whoosh » quand on passe à un autre passage du live (pas sur un temps mort enlevé), « impact » sur le dernier
-// kill d'un ace, d'un multi-kill (3 et plus) ou d'un clutch. Seulement à l'export.
-const SFX_GAIN = { whoosh: 0.55, impact: 0.8 };   // comme engine/sklip_engine/sfx.py (GAIN)
+// « impact » sur le dernier kill d'un ace, d'un multi-kill (3 et plus) ou d'un clutch.
+// Plus de « whoosh » entre deux clips (Sky 07/12, v0.1.26 : agressif et beaucoup trop fort).
+const SFX_GAIN = { whoosh: 0.55, impact: 0.4 };   // comme engine/sklip_engine/sfx.py (GAIN)
 const SFX_LEVELS = [['leger', 'Léger', 0.6], ['normal', 'Normal', 1], ['fort', 'Fort', 1.5]];
 const sfxLevel = (p) => (SFX_LEVELS.find(([id]) => id === p.sfxLevel) || SFX_LEVELS[1])[2];
 const WHOOSH_PEAK = 0.18;    // s : le souffle est au plus fort à 0,18 s → la 1re partie finit le clip d'avant
@@ -611,15 +611,6 @@ function sfxForClips(p) {
   const all = p.clips.map(() => []);
   p.clips.forEach((c, i) => {
     const out = all[i];
-    const prev = p.clips[i - 1];
-    const jump = prev && !c.joined && !(prev.teaser && c.teaser) && (c.start < prev.start || c.start - prev.end > 20 || prev.teaser !== c.teaser);
-    // Centré sur la coupe (Sky 07/12 : pas un souffle qui démarre dans le fondu au noir) : la montée à la fin du clip
-    // d'avant, le plus fort pile sur la coupe, la fin au début de celui-ci.
-    if (jump) {
-      const pd = prev.end - prev.start;
-      if (pd > WHOOSH_PEAK + 0.05) all[i - 1].push({ kind: 'whoosh', t: round(pd - WHOOSH_PEAK) });
-      out.push(pd > WHOOSH_PEAK + 0.05 ? { kind: 'whoosh', t: 0, from: WHOOSH_PEAK } : { kind: 'whoosh', t: 0 });
-    }
     if (c.teaser) return;      // teaser : déjà chargé (coupes d'une seconde), pas de « boum » en plus
     let hit = null;
     for (const m of c.moments || []) {

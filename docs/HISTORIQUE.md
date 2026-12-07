@@ -1255,3 +1255,11 @@ Tests : `app/test/montage-tiktok.test.js`, `engine/tests/test_montage_tiktok.py`
       rythme rapide, coupes du teaser) au lieu d'un par clip ; plus de mot coupé à la jointure.
     - **Bruitages Léger / Normal / Fort** (×0,6 / ×1 / ×1,5).
     - **« Un mot à la fois »** : même alternance blanc / jaune dans l'aperçu qu'à l'export (rang du mot dans le clip).
+
+### 07/12/2026 — retours sur la v0.1.26
+- « Le bruit de transition entre 2 clips est agressif et beaucoup trop fort » → **whoosh retiré** (`sfxForClips`) ;
+  seul le « boum » sur le dernier kill d'un ace / multi-kill 3+ / clutch reste.
+- « Le son du tremblement est un peu trop fort » → « boum » (impact) moitié moins fort : GAIN 0.8 → 0.4 (sfx.py + SFX_GAIN).
+- « Certains zooms n'ont pas de sens quand quelqu'un parle sans action » (le 🎯 Zoom rythmé) → **coupé par défaut**
+  (`EFFECTS.punchin.base = false`), toujours cochable dans les effets. Vérifié sur les montages du 06/12 :
+  0 mouvement d'image dans un clip sans moment.

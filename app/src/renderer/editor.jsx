@@ -494,7 +494,7 @@ function TiktokPanel({ project, setProject, speech, discordSpeech }) {
               onClick={() => setProject({ ...project, hook: { ...hook, on: true, text: x === auto ? null : x } })}>{x}</button>))}
         </div>)}
       <label className="check"><input type="checkbox" checked={project.sfx !== false}
-        onChange={(e) => setProject({ ...project, sfx: e.target.checked })} /> Bruitages (whoosh sur les coupes, boum sur les gros kills)</label>
+        onChange={(e) => setProject({ ...project, sfx: e.target.checked })} /> Bruitage « boum » sur les gros kills (ace, multi-kill, clutch)</label>
       {project.sfx !== false && (
         <div className="row sub-styles" role="radiogroup" aria-label="Volume des bruitages">
           {M.SFX_LEVELS.map(([id, label]) => {

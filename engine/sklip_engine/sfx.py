@@ -14,7 +14,7 @@ import numpy as np
 
 RATE = 48000
 KINDS = ("whoosh", "impact")
-GAIN = {"whoosh": 0.55, "impact": 0.8}     # volume dans le mix du clip (avant le réglage final à -14 LUFS)
+GAIN = {"whoosh": 0.55, "impact": 0.4}     # impact 0.8 → 0.4 (Sky 07/12 : trop fort) ; volume dans le mix du clip (avant le réglage final à -14 LUFS)
 
 
 def _lowpass(x: np.ndarray, cut: np.ndarray) -> np.ndarray:
