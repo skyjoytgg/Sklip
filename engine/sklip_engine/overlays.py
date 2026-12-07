@@ -16,6 +16,12 @@ HIGHLIGHT = "&H0000D7FF"    # jaune doré (mot prononcé)
 VIOLET = "&H00FF4691"       # #9146FF
 BLACK = "&H00000000"
 GOLD = "&H0000C4FF"         # #FFC400
+YELLOW = "&H004DE1FF"       # #FFE14D
+
+# Styles de sous-titres (Sky 07/12 : « le style n'est pas joli ») : choisis dans l'éditeur (texts.subStyle).
+# classique : 2-3 mots, le mot prononcé en jaune ; surligne : le mot prononcé dans un bloc violet ;
+# mot : un seul gros mot à la fois qui « pop », un sur deux en jaune.
+SUB_STYLES = ("classique", "surligne", "mot")
 
 
 @dataclass
@@ -54,10 +60,21 @@ def group_words(words: list[Word], max_words: int = 3, max_gap: float = 0.6, max
     return groups
 
 
-def subtitle_events(words: list[Word], duration: float) -> list[str]:
-    """Une ligne de dialogue par mot : la phrase entière, le mot prononcé en couleur."""
+def subtitle_events(words: list[Word], duration: float, style: str = "classique") -> list[str]:
+    """Une ligne de dialogue par mot : la phrase entière, le mot prononcé en couleur (ou un seul mot, style « mot »)."""
     events = []
-    groups = group_words(merge_punctuation(words))   # « ça » + « ! » tapés à la main → « ça! »
+    words = merge_punctuation(words)                 # « ça » + « ! » tapés à la main → « ça! »
+    if style == "mot":
+        shown = [w for w in words if w.text.strip()]
+        for i, w in enumerate(shown):
+            end = min(shown[i + 1].start if i + 1 < len(shown) else w.end + 0.3, w.end + 0.6, duration)
+            if end <= w.start:
+                continue
+            color = YELLOW if i % 2 else WHITE
+            pop = f"{{\\c{color}\\fscx70\\fscy70\\t(0,90,\\fscx112\\fscy112)\\t(90,160,\\fscx100\\fscy100)}}"
+            events.append(f"Dialogue: 1,{ass_time(w.start)},{ass_time(end)},Word,,0,0,0,,{pop}{_esc(w.text.strip().upper())}")
+        return events
+    groups = group_words(words)
     for gi, g in enumerate(groups):
         nxt = groups[gi + 1][0].start if gi + 1 < len(groups) else duration
         for i, w in enumerate(g):
@@ -69,9 +86,54 @@ def subtitle_events(words: list[Word], duration: float) -> list[str]:
             parts = []
             for j, x in enumerate(g):
                 txt = _esc(x.text.strip().upper())
-                parts.append(f"{{\\c{HIGHLIGHT}\\fscx108\\fscy108}}{txt}{{\\c{WHITE}\\fscx100\\fscy100}}" if j == i else txt)
+                if j != i:
+                    parts.append(txt)
+                elif style == "surligne":                # bloc violet derrière le mot (contour très épais)
+                    parts.append(f"{{\\3c{VIOLET}\\bord16\\shad0\\fscx106\\fscy106}}{txt}{{\\3c{BLACK}\\bord7\\shad3\\fscx100\\fscy100}}")
+                else:
+                    parts.append(f"{{\\c{HIGHLIGHT}\\fscx108\\fscy108}}{txt}{{\\c{WHITE}\\fscx100\\fscy100}}")
             events.append(f"Dialogue: 1,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{' '.join(parts)}")
     return events
+
+
+def _no_overlap(events: list[str]) -> list[str]:
+    """Les gros textes (« 2 KILLS », « ACE », « CLUTCH ») sont au même endroit : quand un nouveau arrive, l'ancien
+    s'arrête (Sky 07/12 : « les effets se superposent » — pareil pour les textes)."""
+    def sec(s: str) -> float:
+        h, m, x = s.split(":")
+        return int(h) * 3600 + int(m) * 60 + float(x)
+    parsed = sorted((sec(e.split(",")[1]), i, e) for i, e in enumerate(events))
+    out = []
+    for k, (start, _, e) in enumerate(parsed):
+        parts = e.split(",", 3)
+        end = sec(parts[2])
+        if k + 1 < len(parsed):
+            end = min(end, parsed[k + 1][0])
+        if end - start < 0.15:
+            continue
+        parts[2] = ass_time(end)
+        out.append(",".join(parts))
+    return out
+
+
+def _after(events: list[str], t: float) -> list[str]:
+    """Gros textes (« 2 KILLS », « ACE ») décalés après l'instant t (fin du titre accroche) ; le pseudo reste."""
+    out = []
+    for e in events:
+        if ",Kills," not in e and ",Ace," not in e:
+            out.append(e)
+            continue
+        parts = e.split(",", 3)
+        h, m, x = parts[1].split(":")
+        start = int(h) * 3600 + int(m) * 60 + float(x)
+        h, m, x = parts[2].split(":")
+        end = int(h) * 3600 + int(m) * 60 + float(x)
+        if start >= t:
+            out.append(e)
+        elif end - t >= 0.6:
+            parts[1] = ass_time(t)
+            out.append(",".join(parts))
+    return out
 
 
 def overlay_events(moments: list[dict], clip_start: float, duration: float, texts: dict, kill_count_before: int = 0) -> list[str]:
@@ -105,23 +167,49 @@ def overlay_events(moments: list[dict], clip_start: float, duration: float, text
             from .youtube import mate_text                    # « CLUTCH DE BOM » : pas le clutch du streamer
             label = _esc(mate_text(m["type"], m.get("meta", {})))
             ev.append(f"Dialogue: 2,{ass_time(t - 0.2)},{ass_time(min(duration, t + 1.6))},Kills,,0,0,0,,{pop}{label}")
+    ev = _no_overlap(ev)
     pseudo = (texts.get("pseudo") or "").strip()
     if pseudo:
         ev.append(f"Dialogue: 0,{ass_time(0)},{ass_time(duration)},Pseudo,,0,0,0,,{_esc(pseudo)}")
     return ev
 
 
+def hook_events(hook: dict | None, duration: float) -> list[str]:
+    """Titre accroche (Sky 07/12) : gros texte sur fond violet en haut, les ~2,5 premières secondes du montage.
+    hook : {"text", "start", "end", "first"} en secondes dans CE clip (le titre passe sur plusieurs clips courts)."""
+    if not hook or not str(hook.get("text") or "").strip():
+        return []
+    a, b = max(0.0, float(hook.get("start", 0))), min(duration, float(hook.get("end", 0)))
+    if b - a < 0.05:
+        return []
+    pop = "{\\fscx60\\fscy60\\t(0,140,\\fscx106\\fscy106)\\t(140,240,\\fscx100\\fscy100)}" if hook.get("first") else ""
+    # Emojis : absents de la police des textes (carré vide à l'export) → enlevés.
+    raw = "".join(ch for ch in str(hook["text"]) if ord(ch) < 0x2190 or 0x2E80 <= ord(ch) < 0xE000)
+    text = _esc(" ".join(raw.split()).upper())[:60]
+    if not text:
+        return []
+    return [f"Dialogue: 3,{ass_time(a)},{ass_time(b)},Hook,,0,0,0,,{pop}{text}"]
+
+
 def build_ass(fmt: str, duration: float, words: list[Word] | None = None, moments: list[dict] | None = None,
               clip_start: float = 0.0, texts: dict | None = None) -> str | None:
     """Retourne le contenu ASS du clip, ou None s'il n'y a rien à afficher."""
-    events = subtitle_events(words or [], duration) + overlay_events(moments or [], clip_start, duration, texts or {})
+    texts = texts or {}
+    style = texts.get("subStyle") if texts.get("subStyle") in SUB_STYLES else "classique"
+    big = overlay_events(moments or [], clip_start, duration, texts)
+    hook = texts.get("hookAt")
+    if hook and str(hook.get("text") or "").strip():
+        big = _after(big, float(hook.get("end", 0)))   # « 3 KILLS » juste sous « 3 KILLS EN 11 SECONDES » : en double
+    events = subtitle_events(words or [], duration, style) + big + hook_events(hook, duration)
     if not events:
         return None
     vertical = fmt == "9x16"
     W, H = (1080, 1920) if vertical else (1920, 1080)
     sub_size, sub_margin = (88, 620) if vertical else (64, 90)       # 9:16 : sous la cam, dans le jeu
     styles = [
-        f"Style: Sub,{FONT},{sub_size},{WHITE},{WHITE},{BLACK},&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{sub_margin},1",
+        f"Style: Sub,{FONT},{sub_size},{WHITE},{WHITE},{BLACK},&H80000000,-1,0,0,0,100,100,0,0,1,{7 if style == 'surligne' else 6},{3 if style == 'surligne' else 2},2,60,60,{sub_margin},1",
+        f"Style: Word,{FONT},{150 if vertical else 104},{WHITE},{WHITE},{BLACK},&H90000000,-1,0,0,0,100,100,1,0,1,10,5,2,40,40,{sub_margin},1",
+        f"Style: Hook,{FONT},{100 if vertical else 80},{WHITE},{WHITE},{VIOLET},&H00000000,-1,0,0,0,100,100,1,0,3,24,0,8,{60 if vertical else 540},{60 if vertical else 540},{150 if vertical else 70},1",
         f"Style: Ace,{FONT},{190 if vertical else 170},{GOLD},{GOLD},{BLACK},&H80000000,-1,0,0,0,100,100,4,0,1,9,4,5,40,40,0,1",
         f"Style: Kills,{FONT},{110 if vertical else 96},{WHITE},{WHITE},{VIOLET},&H80000000,-1,0,0,0,100,100,2,0,1,8,3,5,40,40,0,1",
         f"Style: Pseudo,{FONT},{44 if vertical else 36},{WHITE},{WHITE},{VIOLET},&H00000000,-1,0,0,0,100,100,1,0,3,12,0,1,40,40,40,1",
@@ -130,6 +218,10 @@ def build_ass(fmt: str, duration: float, words: list[Word] | None = None, moment
     pos = "{\\pos(%d,%d)}" % (W // 2, int(H * (0.52 if vertical else 0.42)))
     events = [e.replace(",Ace,,0,0,0,,", ",Ace,,0,0,0,," + pos).replace(",Kills,,0,0,0,,", ",Kills,,0,0,0,," + pos)
               for e in events]
+    # Titre accroche en 9:16 : sur la jonction webcam / jeu (pas sur le visage), centré sur la ligne.
+    if vertical:
+        hook_pos = "{\\an5\\pos(%d,%d)}" % (W // 2, 640)
+        events = [e.replace(",Hook,,0,0,0,,", ",Hook,,0,0,0,," + hook_pos) for e in events]
     return "\n".join([
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
         "ScaledBorderAndShadow: yes", "",

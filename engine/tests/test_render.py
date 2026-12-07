@@ -230,3 +230,28 @@ def test_clavier_retire_a_l_export(tmp_path):
                                tracks={"mic": TrackFile(str(mic))}, clips=[RenderClip(0, 8)], mic_speech=[(1, 3)]))
     assert _band_db(str(out), 500, 1.5, 1) > -20
     assert _band_db(str(out), 2000, 5, 1) < _band_db(str(out), 2000, 1.5, 1) - 40
+
+
+def test_montage_tiktok_bruitages_titre_et_zoom_rythme(fake_stream, tmp_path):
+    out = tmp_path / "tiktok.mp4"
+    clips = [RenderClip(2, 5, words=[], hook={"text": "Ace en 6 secondes", "start": 0, "end": 2.5, "first": True},
+                        sfx=[{"kind": "impact", "t": 1.0}], effects=[{"type": "punchin", "start": 0.5, "end": 2, "power": 2}]),
+             RenderClip(12, 15, words=[], sfx=[{"kind": "whoosh", "t": 0}, {"kind": "inconnu", "t": 1}, {"kind": "impact", "t": 9}])]
+    render_montage(MontageSpec(video=fake_stream["video"], output=str(out), fmt="9x16", encoder="libx264",
+                               clips=clips, tracks=fake_stream["tracks"]))
+    v = probe(str(out))
+    assert (v["width"], v["height"]) == (1080, 1920)
+    assert v["duration"] == pytest.approx(6.0, abs=0.3)          # les bruitages n'allongent pas les clips
+    assert any(s["codec_type"] == "audio" for s in _streams(str(out))["streams"])
+
+
+def test_whoosh_centre_sur_la_coupe_et_boum_sans_saturer(fake_stream, tmp_path):
+    out = tmp_path / "coupe.mp4"
+    clips = [RenderClip(2, 5, sfx=[{"kind": "whoosh", "t": 2.82}]),
+             RenderClip(12, 15, sfx=[{"kind": "whoosh", "t": 0, "from": 0.18}, {"kind": "impact", "t": 1.0}])]
+    render_montage(MontageSpec(video=fake_stream["video"], output=str(out), fmt="16x9", encoder="libx264",
+                               clips=clips, tracks=fake_stream["tracks"]))
+    assert probe(str(out))["duration"] == pytest.approx(6.0, abs=0.3)
+    peak = subprocess.run(["ffmpeg", "-i", str(out), "-af", "volumedetect", "-f", "null", "-"],
+                          capture_output=True, text=True).stderr
+    assert "max_volume: 0.0 dB" not in peak                  # pas de son écrêté

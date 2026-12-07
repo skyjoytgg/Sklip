@@ -115,6 +115,10 @@ def rhythm(env: np.ndarray) -> tuple[float, float]:
     if ac.size == 0:
         return 0.0, 0.0
     k = int(np.argmax(ac))
+    # Un vrai rythme fait une bosse : le maximum au bord de la plage (Sky 07/12 : 12 faux rires sur 16, tous à 0,1 s)
+    # n'est que la pente d'un son continu, pas des « ha » répétés.
+    if k == 0 or k == ac.size - 1 or ac[k] <= ac[k - 1] or ac[k] <= ac[k + 1]:
+        return 0.0, 0.0
     return float(ac[k]), (lo + k) * HOP
 
 
@@ -175,13 +179,16 @@ def classify(words: list[str], duration: float, rhythmic: float = 0.0, mixed: bo
     """Ce qu'on a entendu, d'après la transcription : « laugh », « scream » (exclamation courte) ou None (on parle).
     `mixed` : son de la vidéo (jeu + voix mélangés) : un passage sans mot reconnu n'est pas compté comme un rire."""
     w = _clean(words)
-    if not w:
-        return "laugh" if rhythmic >= 0.7 and not mixed else None   # rien de reconnu : rire seulement si très rythmé
+    if not w:                    # rien de reconnu : rire seulement si le rythme des « ha » est très net (Sky 07/12 :
+        return "laugh" if rhythmic >= 0.8 and not mixed else None   # faux rires sur des sons continus)
     if is_laugh_text(w):
         return "laugh"
-    if len(w) <= 7 and len(w) / max(duration, 0.5) <= 4.5 and any(EXCLAIM.match(x) for x in w):
-        return "scream"                                  # « NOOON », « Oh oh stop ! », « Regarde, regarde ! »
-    return None                                          # une phrase dite fort : pas un moment
+    excl = sum(bool(EXCLAIM.match(x)) for x in w)
+    # Cri = surtout des exclamations (« NOOON », « Oh oh stop ! », « Regarde, regarde ! »). Une phrase dite fort qui
+    # contient « non » ou « mais » n'en est pas un (« Non c'est l'indra », « Oui non mais la flash de Sky »).
+    if len(w) <= 5 and len(w) / max(duration, 0.5) <= 4.5 and excl / len(w) >= 0.6:
+        return "scream"
+    return None
 
 
 CANDIDATES_PER_HOUR = 15     # passages écoutés (transcrits) par heure et par sorte : garde l'analyse rapide

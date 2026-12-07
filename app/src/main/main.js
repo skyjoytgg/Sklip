@@ -203,7 +203,7 @@ async function listMusic() {
 // Petites commandes (éditeur, miniatures…) : moteur qui reste ouvert, réponse sans ~1 s de démarrage (29/11).
 // Les grosses (analyse, export, capture…) gardent leur propre processus : pause, priorité basse, journal.
 const LIGHT_COMMANDS = new Set(['thumb', 'thumbnail', 'focus', 'transcribe', 'game-chat', 'music-scan', 'select',
-  'themes', 'version', 'encoder', 'bpm']);
+  'themes', 'version', 'encoder', 'bpm', 'sfx']);
 let engineWorker = null;
 const lightEngine = () => engineWorker || (engineWorker = createWorker(engineLocation(), { log: (m) => log.warn(m) }));
 
@@ -612,6 +612,27 @@ function startFriends() {
   setInterval(tick, 60 * 1000);
 }
 
+// Anciens lives (Sky 07/12) : rires / cris refaits avec les règles du 07/12 (beaucoup moins de faux) et piste
+// Discord écoutée (rythme rapide), en arrière-plan à l'ouverture dans l'éditeur, sans relancer toute l'analyse.
+// Pas pendant une analyse ni un enregistrement (le PC sert au live). Les montages enregistrés ne sont pas touchés.
+const refreshing = new Set();
+function refreshOldLive(folder) {
+  if (!folder || refreshing.has(folder) || analysisRunning || (obs && obs.state && obs.state.recording)) return;
+  let s;
+  try { s = loadSession(folder); } catch { return; }
+  if (!pipeline.needsVoiceRefresh(s)) return;
+  refreshing.add(folder);
+  log.info(`Ancien live mis à jour (rires, cris, Discord) : ${path.basename(folder)}`);
+  engine('refresh-voice', { folder })
+    .then((r) => {
+      if (!r || !r.changed) return;
+      log.info(`Rires et cris : ${r.before} avant, ${r.after} maintenant`);
+      send('session:refreshed', { folder, before: r.before, after: r.after });
+    })
+    .catch((e) => log.warn('Mise à jour des rires et de Discord :', e))
+    .finally(() => refreshing.delete(folder));
+}
+
 function loadSession(folder) {
   return JSON.parse(fs.readFileSync(path.join(folder, 'session.json'), 'utf8'));
 }
@@ -1004,6 +1025,8 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('style:get', () => style.profile(styleStore().all()));
+  // Bruitages entendus dans l'aperçu de l'éditeur (les mêmes fichiers qu'à l'export).
+  ipcMain.handle('sfx:files', () => engine('sfx').catch(() => null));
   ipcMain.handle('style:reset', () => { styleStore().reset(); return style.profile({}); });
   ipcMain.handle('agents:list', async () => { await agentsService().ensureIcons().catch(() => null); return agentsService().list(); });
   ipcMain.handle('agents:portrait', (_e, uuid) => agentsService().portrait(uuid).catch(() => null));
@@ -1024,7 +1047,9 @@ app.whenReady().then(() => {
     if (['youtube', 'youtube_partie', 'tous'].includes(theme) && f && fs.existsSync(path.join(f, 'session.json')) && !(loadSession(f).clips || {})[theme]) {
       try { await engine('retarget', { folder: f, theme, target: 600 }); } catch (e) { log.warn('Vidéo YouTube :', e); }
     }
-    return editorFor(folder, theme);
+    const es = editorFor(folder, theme);
+    if (es) refreshOldLive(f);
+    return es;
   });
   // Menu « Durée » de l'éditeur (Sky 26/11) : refait les clips du thème pour 30 s / 1 min / 3 min / 5 min.
   // L'ancien montage retouché n'est pas effacé : renommé montage-<thème>.avant-duree.json.

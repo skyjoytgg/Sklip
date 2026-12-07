@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sklip, la fiche</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE occasion : une fiche à envoyer aux potes streamers, énergique mais claire
+   IDEA la frise d'un live Twitch dont les moments forts sautent dans des téléphones (clips 9:16)
+   PICTURE un live de 3 h en bande, ses moments marqués, et trois clips montés qui en sortent
+   COLOUR nuit #0e0e12 (fond de l'appli), violet Twitch #9146FF en aplat, accents rouge kill #ff4655 et vert win #2fd889
+   TYPE Chakra Petch (lettrage HUD de jeu) + Inter
+   LAYOUT titre en haut sur toute la largeur, la frise en dessous pleine largeur ; sections en bandes ; téléphone : tout empilé */
+:root{color-scheme:dark;--bg:#0e0e12;--bg2:#16161d;--card:#1c1c25;--line:#2b2b38;--ink:#f2f1f7;--soft:#b3b1c4;--vio:#9146ff;--vio2:#bf94ff;--red:#ff4655;--grn:#2fd889;--yel:#ffcc4d}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--vio2)}
+h1,h2,h3{font-family:"Chakra Petch",Inter,sans-serif;line-height:1.05;letter-spacing:-.01em;margin:0;text-wrap:balance}
+h1{font-size:clamp(40px,7vw,76px)}
+h2{font-size:clamp(28px,4vw,44px);margin-bottom:10px}
+h3{font-size:20px;margin-bottom:6px}
+p{margin:0 0 10px}
+.band{padding:clamp(32px,5vw,72px) max(5vw,16px)}
+.in{max-width:1180px;margin:0 auto}
+.lead{font-size:clamp(17px,2vw,20px);color:var(--soft);max-width:44em}
+.top{background:var(--vio);color:#fff;padding-bottom:0}
+.top .lead{color:#f1e8ff}
+.brand{display:flex;align-items:center;gap:12px;font:700 22px "Chakra Petch",sans-serif;margin-bottom:28px}
+.logo{width:38px;height:38px;border-radius:10px;background:#0e0e12;display:grid;place-items:center}
+.cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:22px 0 30px}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:12px;background:#0e0e12;color:#fff;text-decoration:none;font-weight:700}
+.btn:hover,.btn:focus-visible{background:#000;outline:3px solid #fff;outline-offset:2px}
+.tags{display:flex;flex-wrap:wrap;gap:8px}
+.tag{background:rgba(255,255,255,.16);padding:6px 12px;border-radius:999px;font-size:14px;font-weight:600;white-space:nowrap}
+.fig{position:relative;height:clamp(300px,38vw,440px);background:#0e0e12;border-radius:22px 22px 0 0;margin-top:8px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font-family:Inter,sans-serif}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:26px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+.num{font:700 34px "Chakra Petch",sans-serif;color:var(--vio2);line-height:1}
+.step p{color:var(--soft);margin:0}
+.alt{background:var(--bg2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px;margin-top:24px}
+.mo{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.dot{flex:none;width:14px;height:14px;border-radius:4px;margin-top:5px}
+.mo b{display:block}
+.mo span{color:var(--soft);font-size:15px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:start}
+ul.ok{list-style:none;padding:0;margin:14px 0 0}
+ul.ok li{position:relative;padding:9px 0 9px 30px;border-bottom:1px solid var(--line)}
+ul.ok li::before{content:"";position:absolute;left:4px;top:16px;width:12px;height:7px;border-left:3px solid var(--grn);border-bottom:3px solid var(--grn);transform:rotate(-45deg)}
+ul.ok li span{color:var(--soft)}
+.themes{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.th{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.th b{display:block}
+.th span{color:var(--soft);font-size:14px}
+.phone{margin:0 auto;width:min(100%,280px);aspect-ratio:9/16;border-radius:30px;border:8px solid #2b2b38;background:#101018;position:relative;overflow:hidden}
+.phone svg{position:absolute;inset:0;width:100%;height:100%}
+.vow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;margin-top:24px}
+.v{border-left:4px solid var(--vio);background:var(--card);border-radius:0 14px 14px 0;padding:16px 18px}
+.v b{display:block;margin-bottom:4px}
+.v span{color:var(--soft);font-size:15px}
+.mates{background:#5865f2;color:#fff}
+.mates .lead,.mates li span{color:#e5e8ff}
+.mates ul.ok li{border-color:rgba(255,255,255,.25)}
+.mates ul.ok li::before{border-color:#fff}
+.cmd{display:inline-block;background:#1e1f22;color:#fff;font:600 15px/1 Consolas,monospace;padding:8px 12px;border-radius:8px}
+.chat{background:#1e1f22;border-radius:16px;padding:18px;display:grid;gap:12px}
+.msg{display:flex;gap:10px;align-items:flex-start}
+.av{flex:none;width:34px;height:34px;border-radius:50%}
+.msg b{font-size:15px}
+.msg p{margin:2px 0 0;font-size:15px;color:#dbdee1}
+.install{counter-reset:s;list-style:none;padding:0;margin:20px 0 0;display:grid;gap:12px}
+.install li{counter-increment:s;position:relative;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 16px 16px 64px}
+.install li::before{content:counter(s);position:absolute;left:16px;top:14px;width:34px;height:34px;border-radius:10px;background:var(--vio);display:grid;place-items:center;font:700 18px "Chakra Petch",sans-serif}
+.install span{color:var(--soft)}
+.need{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+.need dl{margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px}
+.need dt{color:var(--soft)}
+.need dd{margin:0;font-weight:600}
+details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-top:10px}
+summary{cursor:pointer;font-weight:700;min-height:28px}
+details p{color:var(--soft);margin:10px 0 0}
+.end{background:var(--vio);color:#fff;text-align:left}
+.end .lead{color:#f1e8ff}
+.foot{color:var(--soft);font-size:14px;padding:22px max(5vw,16px)}
+@media(max-width:900px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.two{grid-template-columns:minmax(0,1fr)}.fig{height:340px}}
+@media(max-width:480px){.steps{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.pulse{animation:none!important}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+</style>
+</head>
+<body>
+
+<header class="band top">
+  <div class="in">
+    <div class="brand"><span class="logo"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z" fill="none" stroke="#bf94ff" stroke-width="2.4" stroke-linejoin="round"/><path d="M10 9l5 3-5 3z" fill="#fff"/></svg></span>Sklip</div>
+    <h1>Tu streames. Sklip monte tes clips.</h1>
+    <p class="lead" style="margin-top:16px">Une appli Windows gratuite pour les streamers Valorant. Pendant ton live, elle repère tes kills, aces, clutchs, raids, fous rires et pics de chat. À la fin, elle te prépare des vidéos courtes prêtes pour TikTok, Shorts ou YouTube. Tu n'as plus qu'à ajuster et exporter.</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/skyjoytgg/sklip/releases/latest">Télécharger Sklip</a>
+      <div class="tags"><span class="tag">Gratuit</span><span class="tag">Windows 10 / 11</span><span class="tag">OBS + Twitch</span><span class="tag">Mises à jour toutes seules</span></div>
+    </div>
+    <div class="fig" id="hero" role="img" aria-label="Un live de 3 heures sur une frise, ses moments forts marqués, transformés en trois clips verticaux"><svg id="heroSvg"></svg></div>
+  </div>
+</header>
+
+<section class="band">
+  <div class="in">
+    <h2>Comment ça marche</h2>
+    <p class="lead">Tu ne changes rien à ta façon de streamer. Sklip regarde OBS sans jamais y toucher.</p>
+    <div class="steps">
+      <div class="step"><div class="num">1</div><h3>Tu lances ton live</h3><p>Sklip démarre l'enregistrement OBS avec tes réglages et capte à part le son du jeu, ton micro, Discord et ta musique.</p></div>
+      <div class="step"><div class="num">2</div><h3>Tu joues</h3><p>Un moment à garder ? Appuie sur <b>F9</b>, un bouton Stream Deck, ou laisse ton chat taper <b>!clip</b>.</p></div>
+      <div class="step"><div class="num">3</div><h3>Le live se termine</h3><p>Sklip analyse tout seul la vidéo, Twitch et le son, puis monte une vidéo par thème choisi.</p></div>
+      <div class="step"><div class="num">4</div><h3>Tu ajustes, tu postes</h3><p>Dans l'éditeur, tu glisses, coupes, règles le son et exportes en 9:16 ou 16:9.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="in">
+    <h2>Ce que Sklip repère tout seul</h2>
+    <p class="lead">Il lit l'image du jeu, écoute tes pistes audio et suit Twitch en direct.</p>
+    <div class="grid" id="moments"></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="in two">
+    <div>
+      <h2>Des montages par thème</h2>
+      <p class="lead">Coche les thèmes qui t'intéressent : Sklip prépare une vidéo pour chacun, avec la durée que tu veux (30 s à 5 min).</p>
+      <div class="themes" id="themes"></div>
+      <h3 style="margin-top:28px">Dans la vidéo</h3>
+      <ul class="ok" id="video"></ul>
+    </div>
+    <div>
+      <div class="phone" role="img" aria-label="Exemple de clip vertical : webcam en haut, jeu en bas, sous-titres et compteur de kills"><svg viewBox="0 0 270 480" preserveAspectRatio="xMidYMid slice">
+        <rect width="270" height="480" fill="#101018"/>
+        <rect width="270" height="170" fill="#2a1f45"/>
+        <circle cx="135" cy="92" r="40" fill="#bf94ff"/><rect x="85" y="132" width="100" height="40" rx="20" fill="#bf94ff"/>
+        <rect y="170" width="270" height="310" fill="#24343f"/>
+        <path d="M0 330 L70 300 L120 320 L190 285 L270 310 V480 H0Z" fill="#1a2730"/>
+        <path d="M0 400 L270 380 V480 H0Z" fill="#14202a"/>
+        <rect x="110" y="300" width="50" height="80" rx="6" fill="#3e5563"/>
+        <circle cx="135" cy="262" r="4" fill="#fff"/><path d="M125 262h-8M145 262h8M135 252v-8M135 272v8" stroke="#fff" stroke-width="2"/>
+        <rect x="16" y="186" width="66" height="26" rx="6" fill="#ff4655"/><text x="49" y="204" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">ACE</text>
+        <g font-size="12" font-weight="700" fill="#fff"><text x="254" y="204" text-anchor="end">5 kills</text></g>
+        <rect x="16" y="226" width="150" height="34" rx="10" fill="rgba(14,14,18,.85)"/>
+        <text x="26" y="240" font-size="10" fill="#bf94ff" font-weight="700">kamel_tv</text><text x="26" y="253" font-size="11" fill="#fff">KEKW il a tout fait seul</text>
+        <text x="135" y="420" text-anchor="middle" font-family="Chakra Petch,sans-serif" font-size="22" font-weight="700" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke">ILS SONT <tspan fill="#ffcc4d">TOUS</tspan> MORTS</text>
+      </svg></div>
+      <p style="text-align:center;color:var(--soft);font-size:14px;margin-top:10px">Exemple de mise en page 9:16 : ta webcam en haut, le jeu en bas</p>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="in two">
+    <div>
+      <h2>Un éditeur simple</h2>
+      <p class="lead">Sklip propose, tu décides. Tout se fait à la souris sur une frise.</p>
+      <ul class="ok" id="editor"></ul>
+    </div>
+    <div>
+      <h2>Après l'export</h2>
+      <p class="lead">Tes vidéos finies sont rangées dans l'onglet Clips.</p>
+      <ul class="ok" id="after"></ul>
+    </div>
+  </div>
+</section>
+
+<section class="band mates">
+  <div class="in two">
+    <div>
+      <h2>Avec tes potes</h2>
+      <p class="lead">Sklip est pensé pour jouer en groupe sur Discord.</p>
+      <ul class="ok" id="mates"></ul>
+    </div>
+    <div class="chat" aria-label="Exemple : un pote tape /sklip dans Discord">
+      <div class="msg"><span class="av" style="background:#ffcc4d"></span><div><b>Bom</b><p><span class="cmd">/sklip</span></p></div></div>
+      <div class="msg"><span class="av" style="background:#9146ff"></span><div><b>Sklip</b> <span style="font-size:12px;background:#5865f2;padding:1px 5px;border-radius:4px">BOT</span><p>Rôle « Sklip » ajouté : pendant les lives, le bot note quand tu parles (jamais ta voix) pour que tes phrases aient ton agent dans les clips. Retape /sklip pour l'enlever.</p></div></div>
+      <p style="margin:0;font-size:14px;color:#e5e8ff">C'est tout ce que tes potes ont à faire. Ils n'installent rien.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="in">
+    <h2>Ce que Sklip ne fera jamais</h2>
+    <p class="lead">Ton setup reste le tien.</p>
+    <div class="vow" id="vows"></div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="in two">
+    <div>
+      <h2>Installer en 5 minutes</h2>
+      <ol class="install">
+        <li><b>Télécharge</b> <a href="https://github.com/skyjoytgg/sklip/releases/latest">Sklip-Setup</a> et lance-le.<br><span>Windows affiche « Windows a protégé votre ordinateur » (Sklip n'est pas signé, c'est payant) : clique <b>Informations complémentaires</b> puis <b>Exécuter quand même</b>.</span></li>
+        <li><b>Dans OBS</b> : Outils → Paramètres du serveur WebSocket → coche <b>Activer le serveur WebSocket</b>.<br><span>C'est le seul réglage, et c'est toi qui le fais.</span></li>
+        <li><b>Connecte Twitch</b> dans Sklip.<br><span>Tu valides un code sur la page officielle de Twitch, sans taper de mot de passe dans Sklip.</span></li>
+        <li><b>Suis l'assistant</b> : micro, thèmes, durée, mode d'analyse.<br><span>Un petit test de ton PC propose le bon réglage.</span></li>
+        <li><b>Avant ton live</b>, clique « Vérifier avant le live » sur l'accueil.</li>
+      </ol>
+    </div>
+    <div>
+      <div class="need">
+        <h3>Il te faut</h3>
+        <dl>
+          <dt>Système</dt><dd>Windows 10 (2004 ou plus) ou 11</dd>
+          <dt>Stream</dt><dd>OBS Studio 28 ou plus, sur Twitch</dd>
+          <dt>Jeu</dt><dd>Valorant</dd>
+          <dt>Carte graphique</dt><dd>NVIDIA, AMD, Intel, ou aucune</dd>
+          <dt>Écran</dt><dd>16:9 ou 4:3 étirée</dd>
+          <dt>Prix</dt><dd>Gratuit</dd>
+        </dl>
+      </div>
+      <h3 style="margin-top:24px">Questions</h3>
+      <details><summary>Ça fait baisser mes FPS ?</summary><p>Par défaut, l'analyse se fait à la fin du live, ou seulement pendant tes passages calmes (Just Chatting, pause). Le mode « pendant le stream » est réservé aux PC puissants.</p></details>
+      <details><summary>Et si je n'avais pas Sklip ouvert pendant le live ?</summary><p>Tu peux analyser une vidéo plus tard en mode manuel. Tu n'auras que le son mélangé, sans les pistes séparées.</p></details>
+      <details><summary>Où vont mes vidéos ?</summary><p>Dans un dossier par live sur ton PC (avec un récap de stats). Rien n'est publié tout seul.</p></details>
+      <details><summary>Un bug ?</summary><p>Bouton « Envoyer le rapport à Sky » dans Sklip : il part avec ta connexion Twitch, et Sky le reçoit directement.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="band end">
+  <div class="in">
+    <h2>Prêt pour ton prochain live ?</h2>
+    <p class="lead">Installe Sklip, lance ton stream comme d'habitude, et récupère tes clips à la fin.</p>
+    <div class="cta" style="margin-bottom:0"><a class="btn" href="https://github.com/skyjoytgg/sklip/releases/latest">Télécharger Sklip</a></div>
+  </div>
+</section>
+<p class="foot">Sklip, version 0.1.25. Fait par Sky (skyjoytgg) pour lui et ses potes streamers.</p>
+
+<script>
+{
+const M=[
+ ['#ff4655','Kills, multi-kills, aces','Lus à l\'image : bannière de kill, fil des kills, au couteau aussi.'],
+ ['#ff8a3d','Clutchs','Toi seul contre plusieurs, et tu gagnes le round.'],
+ ['#2fd889','Victoire, défaite, RR','La fin de chaque partie classée et tes points gagnés ou perdus.'],
+ ['#ffcc4d','Rires et cris','Dans ta piste micro : fous rires, « NOOON », « regarde regarde ».'],
+ ['#bf94ff','Raids et pics de viewers','Avec le nom de la chaîne et le nombre de viewers.'],
+ ['#9146ff','Pics de chat','KEKW, LUL, « mdr »… ta propre liste de mots en plus.'],
+ ['#4fb3e8','Clips de tes viewers','Placés au bon endroit grâce à Twitch.'],
+ ['#ffffff','Tes marqueurs','F9 (réglable), Stream Deck, ou !clip dans le chat (toi et tes modos).'],
+ ['#5865f2','Moments de tes mates','Ace ou clutch d\'un coéquipier, et ses réactions.'],
+ ['#8e8ca3','Passages hors jeu','Just Chatting et pauses repérés à part.'],
+];
+document.getElementById('moments').innerHTML=M.map(([c,t,d])=>`<div class="mo"><span class="dot" style="background:${c}"></span><div><b>${t}</b><span>${d}</span></div></div>`).join('');
+const T=[['Kills / Aces / Clutchs','tes meilleures actions'],['Réactions des mates','tes potes qui hurlent'],['Moments drôles','rires, morts ratées'],['Moments communauté','raids, peaks, clips'],['Discussion','Just Chatting'],['Best-of du live','dans l\'ordre du live'],['Tous les clips du live','tout ce qui a été repéré'],['Vidéo YouTube','8 à 15 min, ou une partie entière']];
+document.getElementById('themes').innerHTML=T.map(([a,b])=>`<div class="th"><b>${a}</b><span>${b}</span></div>`).join('');
+const li=(a)=>a.map(([b,s])=>`<li><b>${b}</b>${s?` <span>${s}</span>`:''}</li>`).join('');
+document.getElementById('video').innerHTML=li([
+ ['Sous-titres façon TikTok','le mot prononcé en couleur, modifiables'],
+ ['Messages du chat en bulles','Twitch et chat du jeu (allié / ennemi)'],
+ ['L\'agent de ton pote qui parle','à côté de ses phrases Discord'],
+ ['Effets','zoom punch, tremblement, flash, glitch, noir et blanc…'],
+ ['Teaser de 3 s','les meilleurs instants au début'],
+ ['Textes ACE, CLUTCH, compteur de kills','au choix'],
+ ['Musique libre de droits','la tienne dans « Mes musiques », ou calée sur un BPM'],
+]);
+document.getElementById('editor').innerHTML=li([
+ ['Glisser-déposer','pour réordonner les clips'],
+ ['Rogner, couper, enlever un passage','ou les temps morts entre deux kills en un clic'],
+ ['Mixeur 4 pistes','jeu, micro, Discord, musique : volume par clip'],
+ ['Mise en page 9:16 par clip','cam en haut, en bas, en grand centrée sur ton visage, ou jeu seul'],
+ ['Durée en un menu','30 s, 1, 3 ou 5 min, refait tout seul'],
+ ['Il apprend tes habitudes','après 3 montages, il propose comme tu retouches'],
+]);
+document.getElementById('after').innerHTML=li([
+ ['Titre et hashtags proposés','à copier en un clic'],
+ ['Glisser la vidéo','directement dans TikTok Studio ou YouTube Studio'],
+ ['Ouvrir dans CapCut','si tu l\'as sur ton PC'],
+ ['Export automatique','à la fin du live, si tu le coches'],
+ ['« Déjà posté »','pour t\'y retrouver'],
+]);
+document.getElementById('mates').innerHTML=li([
+ ['Bot Discord Sklip','il entre dans ton vocal pendant l\'enregistrement et note qui parle et quand, jamais le son'],
+ ['Chaque phrase à son pote','Sklip retrouve l\'agent qu\'il joue et le met à l\'écran'],
+ ['Même vocal, deux streamers Sklip','un seul bot entre, l\'autre récupère ses notes à la fin'],
+ ['Réactions de tes amis','sur un ace en chat partagé, Sklip demande l\'extrait de webcam de ton pote et l\'incruste'],
+ ['Ton propre bot, gratuit','créé en 3 minutes, un tuto te guide'],
+]);
+const V=[['OBS jamais modifié','Ni scènes, ni sources, ni pistes, ni dossier. Sklip ne fait qu\'observer.'],['Ton enregistrement intact','Jamais supprimé ni déplacé.'],['Musique coupée à l\'export','Par défaut, pour éviter les soucis de droits sur TikTok et YouTube.'],['Rien publié sans toi','Tu choisis quoi poster, et où.'],['Tout reste sur ton PC','Les vidéos et le son ne partent nulle part.']];
+document.getElementById('vows').innerHTML=V.map(([a,b])=>`<div class="v"><b>${a}</b><span>${b}</span></div>`).join('');
+
+// Image du haut : un live de 3 h, ses moments forts, et trois clips qui en sortent.
+const s=document.getElementById('heroSvg');
+const P=[[.07,'#ff4655'],[.12,'#ffcc4d'],[.19,'#ff4655'],[.24,'#bf94ff'],[.31,'#2fd889'],[.38,'#ff4655'],[.44,'#9146ff'],[.5,'#ff8a3d'],[.57,'#ffcc4d'],[.63,'#ff4655'],[.69,'#4fb3e8'],[.74,'#2fd889'],[.81,'#ff4655'],[.86,'#ffffff'],[.92,'#9146ff']];
+const C=[{at:.19,c:'#ff4655',t:'ACE'},{at:.5,c:'#ff8a3d',t:'CLUTCH'},{at:.81,c:'#ffcc4d',t:'FOU RIRE'}];
+const draw=()=>{
+ const W=s.clientWidth,H=s.clientHeight,small=W<560;
+ const x0=Math.max(18,W*.04),x1=W-x0,by=small?52:62,bh=small?30:40;
+ const X=(f)=>x0+(x1-x0)*f;
+ let o=`<rect width="${W}" height="${H}" fill="#0e0e12"/>`;
+ o+=`<text x="${x0}" y="${by-16}" font-size="14" fill="#b3b1c4">Ton live · 3 h 12</text><text x="${x1}" y="${by-16}" font-size="14" fill="#b3b1c4" text-anchor="end">${small?'':'15 moments repérés'}</text>`;
+ o+=`<rect x="${x0}" y="${by}" width="${x1-x0}" height="${bh}" rx="10" fill="#1c1c25"/>`;
+ for(let i=0;i<60;i++){const f=i/60,h=bh*(.25+.6*Math.abs(Math.sin(i*1.7)*Math.cos(i*.37)));o+=`<rect x="${X(f)+2}" y="${by+(bh-h)/2}" width="${Math.max(1.5,(x1-x0)/60-4)}" height="${h}" rx="1.5" fill="#2b2b38"/>`;}
+ for(const [f,c] of P)o+=`<rect x="${X(f)-3}" y="${by-6}" width="6" height="${bh+12}" rx="3" fill="${c}"/>`;
+ const n=C.length,pw=Math.min(small?(W-2*x0-24)/3:150,(H-by-bh-60)*9/16),ph=pw*16/9,py=H-ph-16;
+ C.forEach((k,i)=>{
+  const cx=small?x0+pw/2+i*(pw+12):X(k.at),px=cx-pw/2;
+  o+=`<path d="M${X(k.at)} ${by+bh+8} C ${X(k.at)} ${py-30}, ${cx} ${by+bh+40}, ${cx} ${py-6}" stroke="${k.c}" stroke-width="2.5" fill="none" stroke-dasharray="5 5"/>`;
+  o+=`<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="${pw*.12}" fill="#2b2b38"/>`;
+  o+=`<rect x="${px+5}" y="${py+5}" width="${pw-10}" height="${ph-10}" rx="${pw*.09}" fill="#24343f"/>`;
+  o+=`<rect x="${px+5}" y="${py+5}" width="${pw-10}" height="${(ph-10)*.36}" rx="${pw*.09}" fill="#2a1f45"/>`;
+  o+=`<circle cx="${cx}" cy="${py+5+(ph-10)*.17}" r="${pw*.13}" fill="#bf94ff"/>`;
+  o+=`<path d="M${px+5} ${py+ph*.72} L${cx-pw*.15} ${py+ph*.64} L${cx+pw*.2} ${py+ph*.7} L${px+pw-5} ${py+ph*.62} V${py+ph-5} H${px+5}Z" fill="#1a2730"/>`;
+  const fs=Math.max(11,pw*.1);
+  o+=`<rect x="${px+pw*.12}" y="${py+ph*.42}" width="${pw*.76}" height="${fs+12}" rx="6" fill="${k.c}"/>`;
+  o+=`<text x="${cx}" y="${py+ph*.42+fs+3}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${k.c==='#ffcc4d'?'#0e0e12':'#fff'}">${k.t}</text>`;
+  o+=`<rect x="${px+pw*.15}" y="${py+ph*.82}" width="${pw*.7}" height="5" rx="2.5" fill="#fff" opacity=".85"/><rect x="${px+pw*.25}" y="${py+ph*.82+10}" width="${pw*.5}" height="5" rx="2.5" fill="#ffcc4d"/>`;
+ });
+ s.innerHTML=o;
+};
+const ro=new ResizeObserver(draw);ro.observe(s);draw();
+}
+</script>
+</body>
+</html>

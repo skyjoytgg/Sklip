@@ -70,7 +70,8 @@ def cmd_render(p):
                           c.get("moments", []), c.get("words"), c.get("friend"),
                           Rect(*(float(c["cam"][k]) for k in "xywh")) if c.get("cam") else None,
                           (float(c["focus"]["x"]), float(c["focus"]["y"])) if c.get("focus") else None,
-                          c.get("stickers") or [], c.get("fade"), c.get("part"), c.get("effects") or [])
+                          c.get("stickers") or [], c.get("fade"), c.get("part"), c.get("effects") or [],
+                          c.get("hook"), c.get("sfx") or [], c.get("mute_subs") or [])
                for c in p["clips"]],
         cam=Rect(*(float(p["cam"][k]) for k in "xywh")) if p.get("cam") and p["cam"].get("enabled", True) else None,
         tracks={k: TrackFile(v["path"], v.get("offset", 0.0)) for k, v in p.get("tracks", {}).items()},
@@ -216,6 +217,18 @@ def cmd_analyze(p):
                           on_folder=lambda path: emit("folder", path=path))
 
 
+def cmd_refresh_voice(p):
+    """Ancien live : rires / cris refaits (règles du 07/12) et piste Discord écoutée, sans tout réanalyser."""
+    from .analyze import refresh_voice
+    return refresh_voice(p["folder"], progress=lambda f, msg: emit("progress", fraction=round(f, 3), message=msg))
+
+
+def cmd_sfx(p):
+    """Fichiers des bruitages (aperçu de l'éditeur : les mêmes sons qu'à l'export)."""
+    from . import sfx
+    return {k: sfx.sound_file(k) for k in sfx.KINDS}
+
+
 def cmd_retarget(p):
     """Refait les clips d'un thème pour une autre durée (menu « Durée » de l'éditeur)."""
     from .analyze import retarget
@@ -302,6 +315,8 @@ COMMANDS = {
     "encoder": lambda p: {"encoder": detect_encoder()},
     "select": cmd_select,
     "retarget": cmd_retarget,
+    "refresh-voice": cmd_refresh_voice,
+    "sfx": cmd_sfx,
     "render": cmd_render,
     "thumbnail": make_thumbnail,
     "sync": lambda p: sync_track(p["video"], p["track"]),

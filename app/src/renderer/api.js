@@ -88,7 +88,7 @@ const mock = (() => {
     openVideo: async () => null,
     analyzeVideo: async () => ({ folder: 'demo' }),
     reanalyze: async () => { await new Promise((r) => setTimeout(r, 1500)); return { folder: 'demo' }; },
-    appVersion: async () => '0.1.25',
+    appVersion: async () => '0.1.26',
     // Aperçu : localStorage demoUpdate = {"status":"ready","version":"0.1.18"} pour voir le bandeau.
     updateState: async () => { try { return JSON.parse(localStorage.getItem('demoUpdate') || 'null') || { status: 'idle' }; } catch { return { status: 'idle' }; } },
     updateInstall: async () => { window.alert('Aperçu : Sklip redémarrerait sur la nouvelle version.'); return true; },
@@ -103,7 +103,8 @@ const mock = (() => {
       await new Promise((r) => setTimeout(r, 600));
       return { ...DEMO_SESSION, theme: theme || 'kills', themes: ['kills', 'drole'], target: seconds, project: null };
     },
-    onAnalysisState: noop, onAnalysisDone: noop,
+    onAnalysisState: noop, onAnalysisDone: noop, onSessionRefreshed: noop,
+    sfxFiles: async () => null,
     saveSticker: async (_f, name) => `demo/${name}.png`,
     styleGet: async () => ({ montages: 4, types: { kill: { n: 9, kept: 8, removedRate: 0.11, dStart: -5, dEnd: 2, layout: 'cam_full' },
       raid: { n: 4, kept: 0, removedRate: 1, dStart: 0, dEnd: 0, layout: null } }, teaser: true, subtitles: true, volumes: { mic: 1.2 } }),

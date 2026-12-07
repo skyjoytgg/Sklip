@@ -61,6 +61,11 @@ function pickCam(cam, detected) {
   return { cam: rect(cam), source: cam.auto !== false ? 'auto_failed' : 'manual' };
 }
 
+// Règles des rires / cris du moteur (engine/sklip_engine/analyze.py, VOICE_VERSION) : 3 = 07/12, moins de faux.
+const VOICE_V = 3;
+/** Ancien live à mettre à jour en arrière-plan (rires / cris refaits, piste Discord écoutée) ? */
+const needsVoiceRefresh = (s) => !!s && !!s.video && ((s.voice_v || 0) < VOICE_V || !('discord_speech' in s));
+
 function editorSession(session, theme, { cam, tracks } = {}) {
   const th = session.clips[theme] ? theme : session.themes[0];
   const picked = pickCam(cam, session.cam_detected);
@@ -70,10 +75,12 @@ function editorSession(session, theme, { cam, tracks } = {}) {
     moments: session.moments, clips: session.clips[th] || [],
     cam: picked.cam, camSource: picked.source, camDetected: session.cam_detected || null,
     tracks: tracks || session.tracks || null,
-    speech: session.speech || [],
+    speech: (session.speech || []).slice().sort((a, b) => a[0] - b[0]),   // triées : recherche rapide (zoom rythmé)
+    discordSpeech: (session.discord_speech || []).slice().sort((a, b) => a[0] - b[0]),   // les potes (rythme rapide)
     gameChat: session.game_chat || null,   // chat écrit du jeu déjà lu pendant l'analyse
     chat: session.chat || [],         // messages du chat (temps de la vidéo) : à afficher quand le streamer les lit     // quand le streamer parle : aimant et « Ajuster aux phrases » dans l'éditeur
   };
 }
 
-module.exports = { pickCam, markerMoments, readPendingTwitch, pickTwitchData, twitchExtras, streamTitle, editorSession };
+module.exports = { pickCam, markerMoments, readPendingTwitch, pickTwitchData, twitchExtras, streamTitle, editorSession,
+  needsVoiceRefresh, VOICE_V };

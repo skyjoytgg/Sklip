@@ -83,7 +83,9 @@ def test_reanalyse_ancienne_voix_compte_dans_la_barre(tmp_path):
     assert plan["image"] == 0
     assert plan["voice"] > 900                       # ~18 min de réécoute : la plus grosse part de la barre
     assert plan["voice"] / sum(plan.values()) > 0.5
-    (tmp_path / "voice.json").write_text(json.dumps({"v": 2, "found": [], "speech": []}))
+    (tmp_path / "voice.json").write_text(json.dumps({"v": 2, "found": [], "speech": []}))   # règles d'avant le 07/12
+    assert dict(_plan(4.37 * 3600, str(tmp_path), None, None, None, None, None, 300))["voice"] > 900
+    (tmp_path / "voice.json").write_text(json.dumps({"v": 3, "found": [], "speech": []}))
     assert dict(_plan(4.37 * 3600, str(tmp_path), None, None, None, None, None, 300))["voice"] == 0
     # Première analyse : la voix est lue pendant l'image, presque rien à attendre en plus.
     (tmp_path / "scan.npz").unlink()

@@ -97,7 +97,8 @@ def _kill_events(video: str, scan, cache: str):
     return events, knives, player
 
 
-VOICE_VERSION = 2               # voice.json : refait si plus ancien (voir analyze_stream, étape 3 bis)
+VOICE_VERSION = 3               # voice.json : refait si plus ancien (voir analyze_stream, étape 3 bis)
+                                # 3 (07/12) : moins de faux rires / cris (voice.rhythm, voice.classify)
 
 
 def _ceremonies(video: str, cache: str, rounds) -> list[dict] | None:
@@ -456,6 +457,8 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
         "chat": chat,                         # messages du chat (temps de la vidéo), pour les bulles
         "game_chat": game_chat,               # chat écrit du jeu déjà lu : {spans (passages lus), messages}
         "speech": speech,                     # quand le streamer parle : l'éditeur s'en sert pour ajuster les bords
+        "discord_speech": discord_speech(cache),   # quand les potes parlent sur Discord (rythme rapide)
+        "voice_v": VOICE_VERSION,             # règles des rires / cris utilisées (refresh_voice met à jour les anciens)
         "segments": segs_out,                 # passages : jeu / catégorie, scène OBS, webcam
         # Heure (secondes depuis 1970) du début de l'enregistrement : sert à retrouver le même instant chez un pote.
         "record_started_at": record_started_at or (capture or {}).get("record_started_at"),
@@ -497,7 +500,36 @@ def _voice_cached(cache, known_tracks) -> bool:
             v = json.load(f).get("v", 1)
     except (OSError, ValueError, AttributeError):
         return False
-    return v >= VOICE_VERSION or bool((known_tracks or {}).get("mic"))
+    return v >= VOICE_VERSION
+
+
+def _discord_activity(cache, tracks) -> list:
+    """Quand les potes parlent sur Discord (piste Discord de Sklip) : le « rythme rapide » de l'éditeur ne coupe pas
+    pendant qu'un pote parle (Sky 07/12). Gardé en cache (discord_speech.json). [] sans piste Discord."""
+    d = (tracks or {}).get("discord")
+    if not d or not os.path.exists(d.get("path", "")):
+        return []
+    path = os.path.join(cache, "discord_speech.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        pass
+    from .voice import speech_spans, track_features
+    off = float(d.get("offset", 0.0))
+    spans = [[round(a + off, 2), round(b + off, 2)] for a, b in speech_spans(*track_features(d["path"]))]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(spans, f)
+    return spans
+
+
+def discord_speech(cache) -> list:
+    """Activité Discord déjà calculée (session.json), ou []."""
+    try:
+        with open(os.path.join(cache, "discord_speech.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
 
 
 def _listen(video, cache, capture, known_tracks):
@@ -511,15 +543,23 @@ def _listen(video, cache, capture, known_tracks):
             tracks = tracks_for_video(capture["info"], capture["record_started_at"], video)
         except Exception:
             tracks = {}
+    # Piste Discord écoutée en même temps que la voix du streamer (pas d'attente en plus).
+    from concurrent.futures import ThreadPoolExecutor
+    side = ThreadPoolExecutor(max_workers=1)
+    discord_job = side.submit(_discord_activity, cache, tracks)
+    side.shutdown(wait=False)
     voice_file = os.path.join(cache, "voice.json")
     cached = None
     if os.path.exists(voice_file):
         with open(voice_file, encoding="utf-8") as f:
             cached = json.load(f)
         # Version 2 (28/11) : rires et cris cherchés aussi dans le son de la vidéo quand il n'y a pas de piste micro.
-        if cached.get("v", 1) < VOICE_VERSION and not tracks.get("mic"):
+        # Version 3 (07/12) : nouvelles règles des rires / cris → refait pour tout le monde (avant, une réanalyse
+        # gardait les anciens faux rires quand il y avait une piste micro).
+        if cached.get("v", 1) < VOICE_VERSION:
             cached = None
     if cached is not None:
+        _wait_quietly(discord_job)
         return tracks, cached.get("found", []), cached.get("speech", [])
     from .voice import detect_in_track, speech_spans, track_features
     mic = tracks.get("mic")
@@ -533,7 +573,68 @@ def _listen(video, cache, capture, known_tracks):
             json.dump({"v": VOICE_VERSION, "found": vocal, "speech": speech}, f, ensure_ascii=False)
     except Exception:
         vocal, speech = [], []             # piste illisible : on continue sans
+    _wait_quietly(discord_job)
     return tracks, vocal, speech
+
+
+def _wait_quietly(job) -> None:
+    """Attend un calcul d'à côté ; s'il plante, on continue sans (l'éditeur fera sans l'activité Discord)."""
+    try:
+        job.result()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+VOCAL_TYPES = ("laugh", "scream", "funny_death")
+
+
+def refresh_voice(folder: str, progress=None) -> dict:
+    """Ancien live (Sky 07/12) : rires et cris refaits avec les règles du 07/12 (beaucoup moins de faux), « morts
+    drôles » recalculées avec eux, piste Discord écoutée (rythme rapide) — sans relancer toute l'analyse. Les clips
+    proposés de chaque thème sont refaits ; les montages déjà enregistrés ne sont pas touchés.
+    Renvoie {"changed", "before", "after"} (nombre de rires / cris avant et après)."""
+    report = progress or (lambda f, m: None)
+    path = os.path.join(folder, "session.json")
+    with open(path, encoding="utf-8") as f:
+        session = json.load(f)
+    if session.get("voice_v", 0) >= VOICE_VERSION and "discord_speech" in session:
+        return {"changed": False}
+    cache = os.path.join(folder, ".sklip")
+    os.makedirs(cache, exist_ok=True)
+    duration = float(session["duration"])
+    report(0.02, "Écoute des rires, des cris et de Discord")
+    tracks, vocal, _ = _listen(session["video"], cache, None, session.get("tracks") or {})
+    old = session.get("moments") or []
+    before = sum(1 for m in old if m["type"] in ("laugh", "scream"))
+    moments = [Moment(m["type"], float(m["t"]), m.get("score"), m.get("meta", {})) for m in old
+               if m["type"] not in VOCAL_TYPES]
+    from .voice import to_moments
+    for m in to_moments(vocal):
+        if 0 <= m["t"] <= duration:
+            moments.append(Moment(m["type"], m["t"], None, m["meta"]))
+    moments += funny_deaths([float(d) for d in session.get("deaths") or []], moments)
+    moments = sorted(rank_moments(moments), key=lambda m: m.t)
+    session["moments"] = [m.to_dict() for m in moments]
+    session["discord_speech"] = discord_speech(cache)
+    session["voice_v"] = VOICE_VERSION
+    after = sum(1 for m in moments if m.type in ("laugh", "scream"))
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(session, f, ensure_ascii=False)
+    os.replace(tmp, path)
+    # Clips proposés refaits avec les nouveaux moments (même durée qu'avant pour chaque thème).
+    themes = list((session.get("clips") or {}).keys())
+    targets = session.get("targets") or {}
+    for i, th in enumerate(themes):
+        if th not in THEMES:
+            continue
+        report(0.6 + 0.4 * i / max(1, len(themes)), "Nouveaux clips proposés")
+        try:
+            retarget(folder, th, float(targets.get(th) or session.get("target") or 30.0))
+        except Exception:  # noqa: BLE001 — un thème qui plante ne bloque pas les autres
+            pass
+    report(1.0, "Terminé")
+    return {"changed": True, "before": before, "after": after}
 
 
 def retarget(folder: str, theme: str, target: float, progress=None) -> dict:

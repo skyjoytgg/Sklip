@@ -44,6 +44,8 @@ function observe(proposed, project) {
     clips, added,
     teaser: (project.clips || []).some((c) => c.teaser),
     teaserOff: !!project.teaserOff,
+    fast: (project.clips || []).some((c) => c.tightCut && !c.teaser),
+    fastOff: !!project.fastOff,
     subtitles: project.texts ? project.texts.subtitles !== false : true,
     volumes: project.volumes || null,
   };
@@ -77,6 +79,8 @@ function profile(observations) {
   }
   const teaserSeen = obs.filter((o) => o.teaser || o.teaserOff);
   out.teaser = teaserSeen.length >= MIN_SAMPLES ? teaserSeen.filter((o) => o.teaser).length / teaserSeen.length >= 0.3 : null;
+  const fastSeen = obs.filter((o) => o.fast || o.fastOff);
+  out.fast = fastSeen.length >= MIN_SAMPLES ? fastSeen.filter((o) => o.fast).length / fastSeen.length >= 0.3 : null;
   out.subtitles = obs.length >= MIN_SAMPLES ? obs.filter((o) => o.subtitles).length / obs.length >= 0.3 : null;
   if (obs.length >= MIN_SAMPLES) {
     const vol = {};
@@ -156,5 +160,7 @@ function signature(p) {
 
 /** Teaser au début des nouveaux montages ? Oui par défaut, sauf si le streamer l'enlève presque toujours. */
 const wantsTeaser = (prof) => !prof || prof.teaser !== false;
+/** Rythme rapide sur les nouveaux montages ? Oui par défaut, sauf si le streamer remet presque toujours les temps morts. */
+const wantsFast = (prof) => !prof || prof.fast !== false;
 
-module.exports = { observe, profile, applyStyle, wantsTeaser, signature, MIN_SAMPLES };
+module.exports = { observe, profile, applyStyle, wantsTeaser, wantsFast, signature, MIN_SAMPLES };

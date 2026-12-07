@@ -584,3 +584,19 @@ h1 .update-check { margin-left: 12px; font-size: 13px; font-weight: 400; vertica
 .news h3 { margin: 10px 0 6px; }
 .news-body p { margin: 6px 0; line-height: 1.5; }
 .tuto-list { padding-left: 20px; line-height: 1.7; margin: 6px 0; }
+/* Montage TikTok (Sky 07/12) : styles de sous-titres comme à l'export, titre accroche */
+.pv-sub.st-surligne span.on { color: #fff; background: #9146ff; border-radius: 4px; padding: 0 3px; text-shadow: none; }
+.pv-sub.st-mot { font-size: 24px; top: 60%; }
+.pv-sub.st-mot span.on { color: #fff; } .pv-sub.st-mot span.on.alt { color: #ffe14d; }
+.pv-sub.st-classique span.on { color: #ffd700; }
+.pv-hook { position: absolute; left: 8%; right: 8%; top: 33.3%; transform: translateY(-50%); text-align: center; font-weight: 900; font-size: 17px; line-height: 1.15; color: #fff; z-index: 5; pointer-events: none; }
+.pv-hook { background: #9146ff; padding: 3px 6px; border-radius: 3px; box-decoration-break: clone; }
+.pv-hook.h { top: 7%; transform: none; left: 28%; right: 28%; font-size: 13px; }
+.hook-input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; font-size: 13px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+.hook-input:focus { border-color: var(--violet); outline: none; }
+.sub-styles { gap: 6px; margin: 6px 0 10px 24px; flex-wrap: wrap; }
+.sub-styles .btn.on { border-color: var(--violet); color: #fff; background: rgba(145,70,255,.25); }
+
+/* Titres accroche proposés (Sky 07/12) */
+.hook-ideas { gap: 6px; margin: 0 0 8px 24px; flex-wrap: wrap; }
+.hook-ideas .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

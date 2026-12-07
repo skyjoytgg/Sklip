@@ -32,7 +32,13 @@ function initProject(session) {
   // Vidéo YouTube : 16:9, commence par le Just Chatting (pas de teaser), sous-titres coupés (Sky 28/11).
   if (M.isLongTheme(session.theme)) return M.attachReactions(M.carryChoices(M.asYoutube(p, session.theme), session.previous), session.reactions);
   // Montage refait (durée changée, réanalyse) : tes choix de l'ancien montage sont repris.
-  const q = M.carryChoices(S.wantsTeaser(session.style) ? M.setTeaser(p) : p, session.previous);
+  // Rythme rapide (Sky 07/12) : passages calmes enlevés, après le teaser (qui garde ainsi tous les kills du moment),
+  // sauf si le streamer l'a coupé sur l'ancien montage de ce thème ou presque toujours.
+  // Bords calés sur les phrases après la durée et les habitudes (qui les redéplacent) : pas de clip coupé en pleine phrase.
+  const teased = S.wantsTeaser(session.style) ? M.setTeaser(M.fitEdges(p, session.speech)) : M.fitEdges(p, session.speech);
+  const fastOff = (session.previous && session.previous.fastOff) || !S.wantsFast(session.style);
+  const fast = fastOff ? { ...teased, fastOff: true } : M.tightenProject(teased, session.speech, session.discordSpeech);
+  const q = M.carryChoices(fast, session.previous);
   return M.attachReactions(q, session.reactions);
 }
 
@@ -197,9 +203,9 @@ function VoiceTimes({ clip, v, now, onChange }) {
  * leur time code et leur force. En bas : quels effets Sklip pose tout seul (zoom, tremblement, flash de base ;
  * zoom lent, glitch, noir et blanc, vignette à cocher), retenus pour les prochains montages.
  */
-function EffectsPanel({ project, setProject, clip, now }) {
+function EffectsPanel({ project, setProject, clip, now, speech }) {
   const fx = FX.fxOf(project);
-  const list = FX.clipEffects(project, clip);
+  const list = FX.clipEffects(project, clip, speech);
   const [kind, setKind] = useState('zoom');
   const setAuto = (k, on) => {
     const auto = { ...fx.auto, [k]: on };
@@ -359,7 +365,32 @@ function TypeFilter({ moments, off, onChange }) {
     </div>);
 }
 
-function Preview({ project, player, videoSrc, cam, camManual = false, portraits = {}, needPortrait = () => {} }) {
+// Bruitages entendus dans l'aperçu (Sky 07/12), les mêmes fichiers qu'à l'export (moteur : commande « sfx »).
+let sfxFilesOnce = null;
+function useSfxPreview(project, player) {
+  const [files, setFiles] = useState(null);
+  const last = useRef({ idx: -1, local: 0 });
+  useEffect(() => { (sfxFilesOnce || (sfxFilesOnce = api.sfxFiles().catch(() => null))).then(setFiles); }, []);
+  const list = useMemo(() => M.sfxForClips(project), [project]);
+  useEffect(() => {
+    const prev = last.current;
+    last.current = { idx: player.idx, local: player.local };
+    if (!files || !player.playing) return;
+    const fresh = prev.idx !== player.idx;
+    if (fresh ? player.local > 0.4 : (player.local < prev.local || player.local - prev.local > 0.5)) return;   // saut
+    const from = fresh ? -1 : prev.local;
+    for (const s of list[player.idx] || []) {
+      if (!(s.t > from && s.t <= player.local + 0.02) || !files[s.kind]) continue;
+      const a = new Audio(`file:///${String(files[s.kind]).replace(/\\/g, '/')}`);
+      a.volume = Math.min(1, (M.SFX_GAIN[s.kind] || 0.6) * (s.volume ?? 1));
+      if (s.from) a.currentTime = s.from;
+      a.play().catch(() => {});
+    }
+  }, [player.idx, player.local, player.playing, files, list]);
+}
+
+function Preview({ project, player, videoSrc, cam, camManual = false, portraits = {}, needPortrait = () => {}, speech = null }) {
+  useSfxPreview(project, player);
   const clip = project.clips[player.idx];
   // Débuts des clips suivants : préparés à l'avance, pour couper sans temps de chargement (teaser surtout).
   const upcoming = project.clips.slice(player.idx + 1, player.idx + 3).map((c) => c.start);
@@ -374,7 +405,7 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
     : <div className="pv-cam">CAM</div>;
   const camFull = vertical && layout === 'cam_full';
   // Effets (zoom, tremblement, flash…) : mêmes formules qu'à l'export, appliqués à l'image du jeu.
-  const fx = clip ? FX.fxState(FX.clipEffects(project, clip), clip.start + player.local) : null;
+  const fx = clip ? FX.fxState(FX.clipEffects(project, clip, speech), clip.start + player.local) : null;
   const fxStyle = fx && (fx.zoom !== 1 || fx.gray || fx.glitch) ? {
     transform: `translate(${(fx.dx * 100).toFixed(2)}%, ${(fx.dy * 100).toFixed(2)}%) scale(${fx.zoom.toFixed(4)})`,
     filter: [fx.gray ? 'grayscale(1)' : '', fx.glitch ? `drop-shadow(${fx.glitch * 2}px 0 0 rgba(255,0,60,.65)) drop-shadow(-${fx.glitch * 2}px 0 0 rgba(0,220,255,.65))` : '']
@@ -404,30 +435,92 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
         {camFull ? <div className="pv-hidden">{gameBox}</div> : gameBox}
         {vertical && layout === 'cam_bottom' && camBox}
         {!vertical && !videoSrc && <div className="pv-cam pv-cam-corner">CAM</div>}
-        {showText && mm.type === 'ace' && project.texts.ace && <div className="pv-text big">ACE</div>}
-        {showText && ['multikill', 'kill'].includes(mm.type) && project.texts.killCounter && (
+        {showText && !M.hookCovers(project, player.idx, player.local) && mm.type === 'ace' && project.texts.ace && <div className="pv-text big">ACE</div>}
+        {showText && !M.hookCovers(project, player.idx, player.local) && ['multikill', 'kill'].includes(mm.type) && project.texts.killCounter && (
           <div className="pv-text">{mm.meta?.count ? `${mm.meta.count} KILLS` : 'KILL'}{mm.meta?.knives?.length ? <><br />AU COUTEAU</> : null}</div>)}
         {showText && ['clutch_mate', 'ace_mate'].includes(mm.type) && project.texts.mates !== false && (
           <div className="pv-text">{M.mateText(mm)}</div>)}
         {clip && clip.friend && <FriendPreview clip={clip} t={clip.start + player.local} playing={player.playing} vertical={vertical} />}
-        {clip && (() => {
+        {clip && !M.hookCovers(project, player.idx, player.local) && (() => {
           const v = M.voiceAt(clip, clip.start + player.local);
           if (!v) return null;
           if (!(v.agent in portraits)) needPortrait(v.agent);
           return <VoiceView v={v} fmt={project.fmt} layout={layout} portrait={portraits[v.agent]} />;
         })()}
-        {clip && M.chatAt(clip, clip.start + player.local).map((b) => (
+        {clip && !M.hookCovers(project, player.idx, player.local) && M.chatAt(clip, clip.start + player.local).map((b) => (
           <ChatBubbleView key={`${b.t}-${b.user}`} b={b} fmt={project.fmt} layout={layout} />))}
         {project.texts.enabled && project.texts.pseudo && <div className="pv-pseudo">{project.texts.pseudo}</div>}
-        {project.texts.subtitles && clip && !clip.teaser && (() => {
+        {project.texts.subtitles && clip && !clip.teaser && !M.muteSubs(clip).some(([a, b]) => player.local > a - 0.1 && player.local < b + 0.1) && (() => {
           const st = M.subtitleAt(clip, clip.start + player.local);
           if (!st) return null;
-          return <div className={'pv-sub' + (vertical ? '' : ' h')}>{st.words.map((w, i) => (
-            <span key={i} className={i === st.current ? 'on' : ''}>{w.toUpperCase()} </span>))}</div>;
+          const style = M.subStyleOf(project);
+          // Comme à l'export : 3 mots au plus à l'écran (« Un mot à la fois » : le mot prononcé seul).
+          const from = style === 'mot' ? Math.max(0, st.current) : Math.max(0, st.current) - (Math.max(0, st.current) % 3);
+          const shown = st.words.slice(from, style === 'mot' ? from + 1 : from + 3);
+          return <div className={`pv-sub st-${style}` + (vertical ? '' : ' h')}>{shown.map((w, i) => (
+            <span key={`${from}-${i}`} className={from + i === st.current ? 'on' + (style === 'mot' && M.wordRank(clip, clip.start + player.local) % 2 ? ' alt' : '') : ''}>{w.toUpperCase()} </span>))}</div>;
+        })()}
+        {(() => {
+          const hook = M.hookOf(project);
+          const at = M.clipOffsets(project)[player.idx] + player.local;
+          return hook && at < M.HOOK_DUR ? <div className={'pv-hook' + (vertical ? '' : ' h')}>{hook.toUpperCase()}</div> : null;
         })()}
       </div>
     </div>
   );
+}
+
+// ---------- Montage TikTok (Sky 07/12 : « attirer l'attention des gens qui regardent sur TikTok ») ----------
+function TiktokPanel({ project, setProject, speech, discordSpeech }) {
+  const hook = project.hook || {};
+  const on = hook.on !== false;
+  const auto = M.autoHook(project);
+  return (
+    <>
+      <h3 style={{ marginTop: 26 }}>Montage TikTok</h3>
+      <label className="check"><input type="checkbox" checked={on}
+        onChange={(e) => setProject({ ...project, hook: { ...hook, on: e.target.checked } })} /> Titre accroche au début ({String(M.HOOK_DUR).replace('.', ',')} s)</label>
+      {on && (
+        <div className="row" style={{ gap: 6, margin: '4px 0 8px 24px' }}>
+          <input className="hook-input" value={hook.text ?? auto} maxLength={40} aria-label="Texte du titre accroche"
+            onChange={(e) => setProject({ ...project, hook: { ...hook, on: true, text: e.target.value } })} />
+          {hook.text != null && hook.text !== auto && (
+            <button className="link" title={`Revenir à « ${auto} »`} onClick={() => setProject({ ...project, hook: { ...hook, text: null } })}>Auto</button>)}
+        </div>)}
+      {on && (
+        <div className="row hook-ideas">
+          {M.hookIdeas(project).filter((x) => x !== (hook.text ?? auto)).map((x) => (
+            <button key={x} className="btn ghost sm" title="Prendre ce titre"
+              onClick={() => setProject({ ...project, hook: { ...hook, on: true, text: x === auto ? null : x } })}>{x}</button>))}
+        </div>)}
+      <label className="check"><input type="checkbox" checked={project.sfx !== false}
+        onChange={(e) => setProject({ ...project, sfx: e.target.checked })} /> Bruitages (whoosh sur les coupes, boum sur les gros kills)</label>
+      {project.sfx !== false && (
+        <div className="row sub-styles" role="radiogroup" aria-label="Volume des bruitages">
+          {M.SFX_LEVELS.map(([id, label]) => {
+            const cur = (project.sfxLevel || 'normal') === id;
+            return <button key={id} className={'btn ghost sm' + (cur ? ' on' : '')} role="radio" aria-checked={cur}
+              onClick={() => setProject({ ...project, sfxLevel: id })}>{label}</button>;
+          })}
+        </div>)}
+      <div className="row" style={{ gap: 8, marginTop: 6 }}>
+        {M.isTight(project) ? (
+          <>
+            <span className="note">⏩ Rythme rapide : {Math.round(M.tightSeconds(project))} s de temps morts enlevés</span>
+            <button className="link" onClick={() => {
+              setProject({ ...M.untighten(project), fastOff: true });
+            }}>Les remettre</button>
+          </>
+        ) : (
+          <button className="btn ghost sm" disabled={!speech || !speech.length}
+            title={speech && speech.length ? 'Enlève les passages sans parole ni action dans chaque clip' : 'Il faut la piste micro pour savoir quand tu parles'}
+            onClick={() => {
+              const q = M.tightenProject(project, speech, discordSpeech);
+              if (q === project) window.alert('Aucun temps mort à enlever.');
+              else setProject({ ...q, fastOff: false });
+            }}>⏩ Couper les temps morts</button>)}
+      </div>
+    </>);
 }
 
 // ---------- Titre et hashtags proposés (à coller sur TikTok / YouTube) ----------
@@ -622,7 +715,7 @@ function Timeline({ project, setProject, selected, setSelected, player, speech }
                     <span className="tl-time" title="Moment du stream où commence ce clip">{c.joined ? '✂ ' : ''}{M.fmtTime(c.start)}</span>
                   </div>
                   <div className="tl-fx">
-                    {FX.clipEffects(project, c).map((e) => (
+                    {FX.clipEffects(project, c, speech).map((e) => (
                       <span key={e.id} className="tl-fx-mark" title={`${FX.EFFECTS[e.type].name} à ${M.fmtClock(e.start - c.start)}`}
                         style={{ left: (e.start - c.start) * pps, width: Math.max(10, (e.end - e.start) * pps) }}
                         onPointerDown={(ev) => { ev.stopPropagation(); player.setT(offsets[i] + (e.start - c.start)); }}>
@@ -1033,6 +1126,9 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
         <section className="panel moments" data-tour="moments">
           <div className="moments-head">
             <h3>Moments détectés</h3>
+            {session.refreshed && (
+              <span className="note" title="Rires et cris refaits avec les nouvelles règles, et piste Discord écoutée. Ton montage en cours n'a pas changé : les nouveaux montages en tiennent compte.">
+                ✓ Mis à jour : {session.refreshed.before} → {session.refreshed.after} rires / cris</span>)}
             <TypeFilter moments={moments} off={project.typesOff || []}
               onChange={(typesOff) => setProject({ ...project, typesOff })} />
           </div>
@@ -1060,7 +1156,7 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                       onChange={(e) => {
                         const on = e.target.checked;
                         if (!on && inTimeline && selected === inTimeline.id) setSelected(null);
-                        const p = M.toggleMoment(project, m, on);
+                        const p = M.toggleMoment(project, m, on, session.speech);
                         setPeek(null); setProject(p);
                         if (on) { const c = M.clipOfMoment(p, m); if (c) setSelected(c.id); }
                       }} />)}
@@ -1095,13 +1191,15 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
               <span>👁 Aperçu : <b>{momentLabel(peek)}</b> à {M.fmtTime(peek.t)} <span className="note">(pas dans le montage)</span></span>
               <span className="row nowrap">
                 <button className="btn sm" onClick={() => {
-                  const p = M.addMoment(project, peek);
-                  setPeek(null); setProject(p); setSelected(p.clips[p.clips.length - 1].id);
+                  const p = M.addMoment(project, peek, null, session.speech);
+                  const had = new Set(project.clips.map((c) => c.id));
+                  const added = p.clips.find((c) => !had.has(c.id)) || M.clipOfMoment(p, peek);   // ou le clip agrandi
+                  setPeek(null); setProject(p); if (added) setSelected(added.id);
                 }}>+ Ajouter au montage</button>
                 <button className="btn ghost sm" onClick={() => setPeek(null)}>✕ Revenir au montage</button>
               </span>
             </div>)}
-          <Preview project={view.project} player={view.player} videoSrc={session.stream.video ? `file:///${session.stream.video}` : null} cam={cam}
+          <Preview project={view.project} player={view.player} videoSrc={session.stream.video ? `file:///${session.stream.video}` : null} cam={cam} speech={session.speech}
             camManual={['manual', 'project'].includes(camSource)} portraits={portraits} needPortrait={needPortrait} />
           <div className="transport">
             <button className="btn ghost sm" title="Revenir au début (touche Début)" onClick={() => view.player.setT(0)}>⏮</button>
@@ -1249,16 +1347,25 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                   now={Math.round((clip.start + player.local) * 100) / 100} />
               </div>
               <div className="lbl" style={{ marginTop: 14 }}>✨ Effets</div>
-              <EffectsPanel project={project} setProject={setProject} clip={clip}
+              <EffectsPanel project={project} setProject={setProject} clip={clip} speech={session.speech}
                 now={Math.round((clip.start + player.local) * 100) / 100} />
               <button className="btn ghost danger" style={{ marginTop: 14 }}
                 onClick={() => { setProject(M.removeClip(project, clip.id)); setSelected(null); }}>Retirer ce clip</button>
             </>
           ) : <div className="note">Sélectionne un clip dans la timeline.</div>}
 
+          {!project.youtube && <TiktokPanel project={project} setProject={setProject} speech={session.speech} discordSpeech={session.discordSpeech} />}
+
           <h3 style={{ marginTop: 26 }} data-tour="subs">Sous-titres</h3>
           <label className="check"><input type="checkbox" checked={project.texts.subtitles}
             onChange={(e) => setProject({ ...project, texts: { ...project.texts, subtitles: e.target.checked } })} /> Sous-titres sur toute la vidéo (auto, mot par mot)</label>
+          {project.texts.subtitles && (
+            <div className="row sub-styles" role="radiogroup" aria-label="Style des sous-titres">
+              {M.SUB_STYLES.map(([id, label]) => (
+                <button key={id} className={'btn ghost sm' + (M.subStyleOf(project) === id ? ' on' : '')} role="radio"
+                  aria-checked={M.subStyleOf(project) === id}
+                  onClick={() => setProject({ ...project, texts: { ...project.texts, subStyle: id } })}>{label}</button>))}
+            </div>)}
           {project.texts.subtitles && clip && !clip.teaser && (
             <div className="subs">
               {subsJob && !subsJob.error && <div className="note">Écoute de ta voix et écriture des sous-titres…</div>}

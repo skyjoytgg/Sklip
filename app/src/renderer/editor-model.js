@@ -64,7 +64,7 @@ function createProject({ clips = [], streamDuration, fmt = '9x16', bpm = null, v
     volumes: { ...DEFAULT_VOLUMES, ...(volumes || {}) },
     autoMix: true,               // niveaux cohérents, voix devant, volume final -14 LUFS
     cleanMic: false,             // à cocher : micro coupé entre les phrases, plus de clavier ni de souris (Sky 27/11)
-    texts: { subtitles: true, enabled: false, ace: true, killCounter: true, mates: true, pseudo: '', ...(texts || {}) },
+    texts: { subtitles: true, subStyle: 'surligne', enabled: false, ace: true, killCounter: true, mates: true, pseudo: '', ...(texts || {}) },
     bgm: { on: false, seed: 0, volume: 1, ...(bgm || {}) },   // musique libre de droits ajoutée (voir planMusic)
   };
 }
@@ -218,9 +218,47 @@ function snapToSpeech(t, edge, speech) {
   return best;
 }
 
-/** La phrase en cours à l'instant t, ou null. */
+/** La phrase en cours à l'instant t, ou null (phrases triées : recherche par moitiés). */
 function sentenceAt(t, speech) {
-  return (speech || []).find(([a, b]) => a < t && t < b) || null;
+  if (!speech || !speech.length) return null;
+  const s = speech[FX.speechFrom(speech, t)];
+  return s && s[0] < t && t < s[1] ? s : null;
+}
+
+const EDGE_BACK = 2.5;     // s : un début en pleine phrase recule jusqu'au début de la phrase (au plus)
+const EDGE_ON = 3;        // s : une fin en pleine phrase attend la fin de la phrase (au plus)
+const EDGE_TRIM = 1;      // s : sinon, un bout de phrase de moins d'1 s au bord est enlevé
+
+/** Bords d'un clip qui ne coupent pas une phrase (Sky 07/12), sans perdre ses moments. { start, end }. */
+function smoothEdges(c, speech, maxT = null) {
+  let { start, end } = c;
+  const ts = (c.moments || []).flatMap((m) => ((m.meta && m.meta.kills) || [m.t]).map(Number)).filter(Number.isFinite);
+  const first = ts.length ? Math.min(...ts) : Infinity;
+  const last = ts.length ? Math.max(...ts) : -Infinity;
+  const s = sentenceAt(start, speech);
+  if (s) {
+    if (start - s[0] <= EDGE_BACK) start = Math.max(0, s[0] - 0.15);
+    else if (s[1] - start <= EDGE_TRIM && s[1] + 0.05 < first - 1) start = s[1] + 0.05;
+  }
+  const e = sentenceAt(end, speech);
+  if (e) {
+    if (e[1] - end <= EDGE_ON) end = e[1] + 0.2;
+    else if (end - e[0] <= EDGE_TRIM && e[0] - 0.05 > last + 1) end = e[0] - 0.05;
+  }
+  if (maxT != null) end = Math.min(end, maxT);
+  return end - start >= MIN_CLIP ? { start: round(start), end: round(end) } : { start: c.start, end: c.end };
+}
+
+/** Tous les clips d'un nouveau montage (pas le teaser, ni les morceaux collés d'une coupe) calés sur les phrases. */
+function fitEdges(p, speech) {
+  if (!speech || !speech.length || p.youtube) return p;
+  const clips = p.clips.map((c, i) => {
+    if (c.teaser || c.joined) return c;
+    const next = p.clips[i + 1];
+    const e = smoothEdges(c, speech, p.streamDuration);
+    return { ...c, start: e.start, end: next && next.joined ? c.end : e.end };
+  });
+  return { ...p, clips };
 }
 
 /** « Ajuster aux phrases » : si un bord coupe une phrase, on recule le début / prolonge la fin jusqu'à elle. */
@@ -252,15 +290,32 @@ function cutsSentence(c, speech) {
 
 function round(x) { return Math.round(x * 1000) / 1000; }
 
-/** Ajoute un moment détecté comme nouveau clip (à la fin, ou à l'index donné). */
-function addMoment(p, moment, index = p.clips.length) {
+/**
+ * Place d'un clip ajouté (Sky 07/12 : « qu'ils se rajoutent par rapport à la timeline et pas à la fin ») : dans
+ * l'ordre du live, avant le premier clip qui commence après lui ; jamais devant le teaser du début.
+ */
+function chronoIndex(clips, start) {
+  const i = clips.findIndex((c) => !c.teaser && c.start > start);
+  return i < 0 ? clips.length : i;
+}
+
+/** Ajoute un moment détecté comme nouveau clip (à sa place dans l'ordre du live, ou à l'index donné). */
+function addMoment(p, moment, index = null, speech = null) {
   const w = momentWindow(moment);
   let start = Math.max(0, w.start);
   let end = w.end;
   if (p.streamDuration != null) end = Math.min(end, p.streamDuration);
   if (p.bpm) start = Math.max(0, end - snapDuration(end - start, p.bpm));
+  else if (speech) ({ start, end } = smoothEdges({ start, end, moments: [moment] }, speech, p.streamDuration));
+  // Sky 07/12 : le même passage deux fois dans le montage (un kill et le multi-kill qui le contient). Le moment
+  // tombe dans un clip, ou sa fenêtre en recouvre une bonne partie : ce clip s'agrandit au lieu d'un doublon.
+  const twin = p.clips.find((c) => !c.teaser && Math.min(c.end, end) - Math.max(c.start, start) >= Math.min(1, (end - start) / 2));
+  if (twin) {
+    const moments = twin.moments.some((m) => m.type === moment.type && m.t === moment.t) ? twin.moments : [...twin.moments, moment];
+    return updateClip(p, twin.id, { start: round(Math.min(twin.start, start)), end: round(Math.max(twin.end, end)), moments });
+  }
   const clips = p.clips.slice();
-  clips.splice(index, 0, makeClip({ start: round(start), end: round(end), moments: [moment] }));
+  clips.splice(index == null ? chronoIndex(clips, start) : index, 0, makeClip({ start: round(start), end: round(end), moments: [moment] }));
   return { ...p, clips };
 }
 
@@ -362,6 +417,235 @@ function removeDeadTimes(p, id, speech = null) {
   return q;
 }
 
+// ---------- Rythme rapide (Sky 07/12 : « un meilleur montage », temps morts coupés) ----------
+// Dans chaque clip, les passages où il ne se passe rien (pas de phrase du streamer, de pote sur Discord, ni de
+// moment) sont enlevés : coupes sèches, comme un monteur TikTok. On garde le début et la fin du clip.
+const IDLE_MIN = 3.5;          // s : un passage calme plus long est coupé
+const IDLE_KEEP = 0.6;         // s gardées de chaque côté du passage enlevé
+const IDLE_EDGE = 1.5;         // s jamais touchées au début et à la fin du clip
+
+/** Passages calmes d'un clip [début, fin] (temps du stream). Sans paroles connues : rien (on ne sait pas). */
+function idleSpans(c, speech = null, others = null) {
+  if (!speech || !speech.length || c.teaser) return [];
+  const busy = [];
+  // Les potes sur Discord (Sky 07/12) : jamais coupés en pleine phrase.
+  if (others && others.length) {
+    for (let i = FX.speechFrom(others, c.start - 0.4); i < others.length && others[i][0] < c.end + 0.3; i++) {
+      busy.push([others[i][0] - 0.3, others[i][1] + 0.4]);
+    }
+  }
+  for (let i = FX.speechFrom(speech, c.start - 0.4); i < speech.length && speech[i][0] < c.end + 0.3; i++) {
+    busy.push([speech[i][0] - 0.3, speech[i][1] + 0.4]);
+  }
+  for (const v of c.voices || []) busy.push([v.start - 0.3, v.end + 0.4]);
+  for (const m of c.moments || []) {
+    const ks = ((m.meta && m.meta.kills) || []).map(Number).filter(Number.isFinite);
+    for (const k of ks.length ? ks : [Number(m.t)]) busy.push([k - 2.5, k + 1.5]);
+  }
+  busy.sort((x, y) => x[0] - y[0]);
+  const out = [];
+  let cur = c.start + IDLE_EDGE;
+  const stop = c.end - IDLE_EDGE;
+  for (const [a, b] of [...busy, [stop, stop]]) {
+    const gapEnd = Math.min(a, stop);
+    if (gapEnd - cur >= IDLE_MIN) out.push([round(cur + IDLE_KEEP), round(gapEnd - IDLE_KEEP)]);
+    cur = Math.max(cur, b);
+    if (cur >= stop) break;
+  }
+  return out;
+}
+
+/** Coupe les passages calmes de tous les clips. Le morceau d'après une coupe est marqué `tightCut` : « Les remettre »
+ * recolle seulement ces morceaux-là (les retouches faites depuis, le teaser, les coupes à la main restent). */
+function tightenProject(p, speech = null, others = null) {
+  if (p.youtube) return p;
+  let q = p;
+  for (const c of p.clips) {
+    let cur = c.id;
+    for (const [a, b] of idleSpans(c, speech, others).reverse()) {
+      const i = q.clips.findIndex((x) => x.id === cur);
+      const before = q.clips.length;
+      q = cutPassage(q, cur, a, b);
+      if (q.clips.length === before + 1) q = { ...q, clips: q.clips.map((x, k) => (k === i + 1 ? { ...x, tightCut: true } : x)) };
+      cur = q.clips[i].id;
+    }
+  }
+  const cut = totalDuration(p) - totalDuration(q);
+  return cut > 0.5 ? q : p;
+}
+
+/** Secondes enlevées par le rythme rapide (trous entre un morceau `tightCut` et celui d'avant). */
+function tightSeconds(p) {
+  let t = 0;
+  p.clips.forEach((c, i) => {
+    const prev = p.clips[i - 1];
+    if (c.tightCut && prev && !prev.teaser && c.start > prev.end) t += c.start - prev.end;
+  });
+  return round(t);
+}
+const isTight = (p) => p.clips.some((c) => c.tightCut && !c.teaser);
+
+/** Remet les temps morts : chaque morceau `tightCut` est recollé au clip d'avant (s'il le suit toujours). */
+function untighten(p) {
+  if (!isTight(p)) return p;
+  const out = [];
+  for (const c of p.clips) {
+    const prev = out[out.length - 1];
+    if (c.tightCut && !c.teaser && prev && !prev.teaser && c.start >= prev.end && c.start - prev.end < 120) {
+      const cat = (k) => [...(prev[k] || []), ...(c[k] || [])];
+      out[out.length - 1] = {
+        ...prev, end: c.end,
+        moments: [...prev.moments, ...c.moments.filter((m) => !prev.moments.includes(m))],
+        voices: cat('voices'), chat: cat('chat'),
+        gameChat: prev.gameChat || c.gameChat ? cat('gameChat') : null,
+        subs: prev.subs && c.subs ? cat('subs') : null,         // le passage remis n'a pas de sous-titres : refaits
+        friend: prev.friend || c.friend || null,
+      };
+    } else out.push(c.tightCut ? { ...c, tightCut: undefined } : c);
+  }
+  return { ...p, clips: out };
+}
+
+// ---------- Titre accroche (Sky 07/12 : « attirer l'attention des gens qui regardent sur TikTok ») ----------
+// Gros texte les 2,5 premières secondes, tiré du moment le plus fort du montage ; modifiable dans l'éditeur.
+const HOOK_DUR = 2.5;
+const SUB_STYLES = [['surligne', 'Surligné'], ['mot', 'Un mot à la fois'], ['classique', 'Classique']];
+const subStyleOf = (p) => (p.texts && p.texts.subStyle) || 'surligne';
+
+// À score égal, le type le plus fort l'emporte (un ace avant un simple kill).
+const HOOK_RANK = { ace: 6, clutch: 5, multikill: 4, ace_mate: 3, clutch_mate: 3, raid: 2, victory: 2, laugh: 1, scream: 1, funny_death: 1 };
+const hookPower = (m) => momentPower(m) + 0.01 * (HOOK_RANK[m.type] || 0);
+
+function autoHook(p) {
+  let best = null;
+  for (const c of p.clips) {
+    for (const m of c.moments || []) if (!best || hookPower(m) > hookPower(best)) best = m;
+  }
+  if (!best) return 'Regarde ça';
+  const meta = best.meta || {};
+  const ks = (meta.kills || []).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  const span = ks.length > 1 ? Math.max(1, Math.round(ks[ks.length - 1] - ks[0])) : null;
+  switch (best.type) {
+    case 'ace': return span ? `Ace en ${span} secondes` : 'Ace';
+    case 'multikill': return span ? `${meta.count || ks.length} kills en ${span} secondes` : `${meta.count || ks.length} kills d'affilée`;
+    case 'clutch': return meta.situation ? `Clutch ${meta.situation}` : 'Le clutch';
+    case 'ace_mate': case 'clutch_mate': return mateText(best);
+    case 'kill': return (meta.knives || []).length ? 'Au couteau' : 'Regarde ça';
+    case 'laugh': case 'scream': case 'funny_death': return 'Attends la fin';
+    case 'raid': return 'Le raid';
+    case 'victory': return 'La victoire';
+    default: return 'Regarde ça';
+  }
+}
+
+/** 2 ou 3 titres accroche au choix (Sky 07/12) : celui tiré du moment, ta phrase du moment (sous-titres), un classique. */
+function hookIdeas(p) {
+  const ideas = [autoHook(p)];
+  let best = null, bc = null;
+  for (const c of p.clips) {
+    if (c.teaser) continue;
+    for (const m of c.moments || []) if (!best || hookPower(m) > hookPower(best)) { best = m; bc = c; }
+  }
+  if (best && bc && bc.subs) {
+    const lines = bc.subs.filter((l) => !l.off && l.words && l.words.length >= 2 && l.words.length <= 7);
+    const near = lines.sort((a, b) => Math.abs(a.start - best.t) - Math.abs(b.start - best.t))[0];
+    if (near && Math.abs(near.start - best.t) < 8) {
+      const said = near.words.map((w) => w.text).join(' ').replace(/[\s.,;:]+$/, '');
+      if (said.length <= 38) ideas.push(`« ${said} »`);
+    }
+  }
+  ideas.push(best && ['laugh', 'scream', 'funny_death'].includes(best.type) ? "Regarde jusqu'à la fin" : 'Attends la fin');
+  ideas.push('Regarde ça');
+  return [...new Set(ideas.map((x) => String(x).trim()).filter(Boolean))].slice(0, 3);
+}
+
+/** Texte du titre accroche, ou null (coupé, ou vidéo YouTube). */
+function hookOf(p) {
+  if (p.youtube || !p.clips.length) return null;
+  const h = p.hook || {};
+  if (h.on === false) return null;
+  // Emojis enlevés comme à l'export (absents de la police de la vidéo).
+  const text = Array.from(h.text != null ? String(h.text) : autoHook(p))
+    .filter((ch) => { const n = ch.codePointAt(0); return n < 0x2190 || (n >= 0x2e80 && n < 0xe000); }).join('');
+  const clean = text.split(/\s+/).filter(Boolean).join(' ');
+  return clean || null;
+}
+
+/** Titre accroche réparti sur les premiers clips (le teaser est fait de coupes d'une seconde) : temps de chaque clip. */
+function hookForClips(p) {
+  const text = hookOf(p);
+  let t = 0;
+  return p.clips.map((c, i) => {
+    const d = c.end - c.start;
+    const a = t;
+    t += d;
+    if (!text || a >= HOOK_DUR) return null;
+    return { text, start: 0, end: round(Math.min(d, HOOK_DUR - a)), first: i === 0 };
+  });
+}
+
+/** Le titre accroche est-il à l'écran (clip n° `idx`, `local` s dans le clip) ? Bulles du chat et répliques des
+ * mates attendent qu'il soit fini : ils se mettent au même endroit (jonction webcam / jeu). */
+function hookCovers(p, idx, local) {
+  if (!hookOf(p)) return false;
+  const off = clipOffsets(p)[idx];
+  return off != null && off + local < HOOK_DUR;
+}
+
+/** Images posées sur un clip (bulles, répliques) décalées après la fin du titre accroche. */
+function afterHook(list, hook) {
+  if (!list || !list.length || !hook) return list;
+  return list.map((s) => (s.start < hook.end ? { ...s, start: hook.end } : s)).filter((s) => s.end - s.start >= 0.3);
+}
+
+// ---------- Bruitages (Sky 07/12) ----------
+// « whoosh » quand on passe à un autre passage du live (pas sur un temps mort enlevé), « impact » sur le dernier
+// kill d'un ace, d'un multi-kill (3 et plus) ou d'un clutch. Seulement à l'export.
+const SFX_GAIN = { whoosh: 0.55, impact: 0.8 };   // comme engine/sklip_engine/sfx.py (GAIN)
+const SFX_LEVELS = [['leger', 'Léger', 0.6], ['normal', 'Normal', 1], ['fort', 'Fort', 1.5]];
+const sfxLevel = (p) => (SFX_LEVELS.find(([id]) => id === p.sfxLevel) || SFX_LEVELS[1])[2];
+const WHOOSH_PEAK = 0.18;    // s : le souffle est au plus fort à 0,18 s → la 1re partie finit le clip d'avant
+
+function sfxForClips(p) {
+  if (p.youtube || p.sfx === false) return p.clips.map(() => []);
+  const all = p.clips.map(() => []);
+  p.clips.forEach((c, i) => {
+    const out = all[i];
+    const prev = p.clips[i - 1];
+    const jump = prev && !c.joined && !(prev.teaser && c.teaser) && (c.start < prev.start || c.start - prev.end > 20 || prev.teaser !== c.teaser);
+    // Centré sur la coupe (Sky 07/12 : pas un souffle qui démarre dans le fondu au noir) : la montée à la fin du clip
+    // d'avant, le plus fort pile sur la coupe, la fin au début de celui-ci.
+    if (jump) {
+      const pd = prev.end - prev.start;
+      if (pd > WHOOSH_PEAK + 0.05) all[i - 1].push({ kind: 'whoosh', t: round(pd - WHOOSH_PEAK) });
+      out.push(pd > WHOOSH_PEAK + 0.05 ? { kind: 'whoosh', t: 0, from: WHOOSH_PEAK } : { kind: 'whoosh', t: 0 });
+    }
+    if (c.teaser) return;      // teaser : déjà chargé (coupes d'une seconde), pas de « boum » en plus
+    let hit = null;
+    for (const m of c.moments || []) {
+      const big = m.type === 'ace' || m.type === 'clutch' || (m.type === 'multikill' && ((m.meta && m.meta.count) || 0) >= 3);
+      if (!big) continue;
+      const ks = ((m.meta && m.meta.kills) || []).map(Number).filter(Number.isFinite);
+      const k = ks.length ? Math.max(...ks) : Number(m.t);
+      if (k >= c.start && k < c.end - 0.05) hit = Math.max(hit ?? -Infinity, k);
+    }
+    if (hit != null) out.push({ kind: 'impact', t: round(Math.max(0, hit - c.start - 0.03)) });
+  });
+  const lvl = sfxLevel(p);
+  return lvl === 1 ? all : all.map((list) => list.map((x) => ({ ...x, volume: lvl })));
+}
+
+/** Instants (temps du clip) où une réplique de mate est à l'écran : pas de sous-titres en même temps (Sky 07/12). */
+function muteSubs(c) {
+  const out = [];
+  for (const v of c.voices || []) {
+    if (!v.on || !v.agent || !String(v.text || '').trim()) continue;
+    const s = voiceShown(c, v);
+    if (s.end > s.start) out.push([round(s.start - c.start), round(s.end - c.start)]);
+  }
+  return out;
+}
+
 // ---------- Teaser ----------
 // Sky (26/11) : le meilleur moment au tout début, comme un teaser (« un multi-kill mais juste les 3 kills avec
 // coupure rapide »), puis le clip entier reste à sa place dans le montage.
@@ -443,7 +727,7 @@ const clipOfMoment = (p, m) => p.clips.find((c) => !c.teaser && m.t >= c.start &
  * Coche (on) ou décoche un moment. Décoché : son clip sort de la timeline mais est mis de côté (p.parked) avec sa
  * place et tous ses réglages ; recoché, il revient tel quel. Sinon (jamais dans le montage) : nouveau clip à la fin.
  */
-function toggleMoment(p, m, on) {
+function toggleMoment(p, m, on, speech = null) {
   const parked = p.parked || [];
   if (!on) {
     const c = clipOfMoment(p, m);
@@ -452,7 +736,7 @@ function toggleMoment(p, m, on) {
   }
   if (clipOfMoment(p, m)) return p;
   const back = parked.find((x) => m.t >= x.clip.start && m.t <= x.clip.end);
-  if (!back) return addMoment(p, m);
+  if (!back) return addMoment(p, m, null, speech);
   const clips = p.clips.slice();
   clips.splice(Math.min(back.index, clips.length), 0, back.clip);
   return { ...p, clips, parked: parked.filter((x) => x !== back) };
@@ -634,6 +918,20 @@ function clipWordsForRender(c) {
   return c.subs.filter((l) => !l.off).flatMap((l) => l.words)
     .filter((w) => w.end > c.start && w.start < c.end)
     .map((w) => ({ start: round(Math.max(0, w.start - c.start)), end: round(Math.min(c.end, w.end) - c.start), text: w.text }));
+}
+
+/** Rang du mot prononcé à l'instant t parmi tous les mots du clip (comme le moteur : alternance blanc / jaune). */
+function wordRank(c, t) {
+  if (!c || !c.subs) return -1;
+  let k = -1;
+  for (const l of c.subs) {
+    if (l.off) continue;
+    for (const w of l.words || []) {
+      if (w.end <= c.start || w.start >= c.end || !/[\p{L}\p{N}]/u.test(w.text || '')) continue;
+      if (w.start <= t) k += 1;
+    }
+  }
+  return k;
 }
 
 /** Ligne affichée dans l'aperçu à l'instant `t` (temps du stream), avec l'index du mot prononcé. */
@@ -1070,13 +1368,15 @@ function shownLayout(c, cam, camManual = false) {
 function toRenderSpec(p, { video, output, cam, tracks, musicFile, musicStart, post, camManual = false, stickers = {}, musicTracks = [], speech = null, channel = null, faces = null }) {
   const bgm = p.bgm && p.bgm.on ? planMusic(musicTracks, exportDuration(p), p.bgm.seed) : [];
   const parts = p.youtube ? clipParts(p.clips) : [];
+  const hooks = hookForClips(p);
+  const sfx = sfxForClips(p);
   return {
     post: post || null,
     auto_mix: p.autoMix !== false,
     video, output, cam: cam && cam.enabled !== false ? { x: cam.x, y: cam.y, w: cam.w, h: cam.h } : null, fmt: p.fmt,
     tracks: tracks || {},
     volumes: p.volumes,
-    texts: p.texts,
+    texts: { ...p.texts, subStyle: subStyleOf(p) },
     subtitles: !!p.texts.subtitles,
     bpm: p.bpm,
     music_file: musicFile || null,
@@ -1092,9 +1392,12 @@ function toRenderSpec(p, { video, output, cam, tracks, musicFile, musicStart, po
       cam: c.cam && cam ? clipCam(c, cam, camManual) : undefined,
       focus: c.layout === 'cam_full' && c.focus ? c.focus : undefined,
       moments: c.moments, words: p.texts.subtitles ? clipWordsForRender(c) : undefined, friend: friendForRender(c),
-      stickers: stickers[c.id] && stickers[c.id].length ? stickers[c.id] : undefined,
+      stickers: (() => { const st = afterHook(stickers[c.id], hooks[i]); return st && st.length ? st : undefined; })(),
       part: parts[i] || undefined,
-      effects: (() => { const fx = FX.effectsForRender(p, c); return fx.length ? fx : undefined; })(),   // zoom, tremblement…
+      effects: (() => { const fx = FX.effectsForRender(p, c, speech); return fx.length ? fx : undefined; })(),   // zoom, tremblement…
+      hook: hooks[i] || undefined,
+      mute_subs: p.texts.subtitles && muteSubs(c).length ? muteSubs(c) : undefined,
+      sfx: sfx[i].length ? sfx[i] : undefined,
       fade: c.teaser || p.youtube ? 0 : undefined })),        // teaser, YouTube : coupes franches, sans fondu au noir
   };
 }
@@ -1113,7 +1416,8 @@ module.exports = {
   clipCam, shownLayout, normName, poteOf, voicesCount, setAllVoices, clipOfMoment, toggleMoment, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
   LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
-  momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
+  momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, idleSpans, tightenProject, tightSeconds, isTight, untighten,
+  smoothEdges, fitEdges, muteSubs, WHOOSH_PEAK, SFX_GAIN, SFX_LEVELS, sfxLevel, hookIdeas, wordRank, HOOK_DUR, SUB_STYLES, subStyleOf, autoHook, hookOf, hookForClips, hookCovers, afterHook, sfxForClips, chronoIndex, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
   REACTION_MODES, PIP_POSITIONS, CUT_DURATIONS, attachReactions, setFriend, friendAt,
   chatNear, gameChatNear, gameChatFromSession, carryChoices, GAME_CHAT_COLORS, chatReadTime, isChatShown, toggleChat, moveChat, chatAt, chatPlacement, chatWidth,
   voiceShown, setVoice, setVoiceTimes, parseClock, fmtClock, addVoice, removeVoice, voiceAt, voicePlacement,

@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('sklip', {
   reanalyze: (folder) => ipcRenderer.invoke('analysis:again', folder),
   editorSession: (folder, theme) => ipcRenderer.invoke('session:editor', folder, theme),
   sessionRetarget: (folder, theme, seconds) => ipcRenderer.invoke('session:retarget', folder, theme, seconds),
+  onSessionRefreshed: on('session:refreshed'),
+  sfxFiles: () => ipcRenderer.invoke('sfx:files'),
   onAnalysisState: on('analysis:state'),
   onAnalysisDone: on('analysis:done'),
   addMarker: () => ipcRenderer.invoke('marker:add'),

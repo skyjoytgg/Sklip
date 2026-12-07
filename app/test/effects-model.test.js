@@ -8,7 +8,8 @@ const clip = (moments, start = 100, end = 130) => ({ id: 'c1', start, end, momen
 test('effets auto : zoom sur chaque kill, tremblement + flash sur un ace ; les « à cocher » pas par défaut', () => {
   const c = clip([{ type: 'ace', t: 120, meta: { kills: [110, 112, 114, 117, 120] } }, { type: 'kill', t: 110 }]);
   const fx = FX.clipEffects({}, c);
-  assert.deepStrictEqual(fx.filter((e) => e.type === 'zoom').map((e) => e.start), [109.95, 111.95, 113.95, 116.95, 119.95]);
+  // Dernier kill : le tremblement (qui zoome déjà) remplace le zoom punch (Sky 07/12 : « pour un kill j'ai deux effets »).
+  assert.deepStrictEqual(fx.filter((e) => e.type === 'zoom').map((e) => e.start), [109.95, 111.95, 113.95, 116.95]);
   assert.deepStrictEqual(fx.filter((e) => e.type !== 'zoom').map((e) => [e.type, e.start, e.power]), [['shake', 120, 3], ['flash', 120, 2]]);
   const all = FX.clipEffects({ fx: { auto: { glitch: true, zoomslow: true, vignette: true, bw: true } } },
     clip([{ type: 'clutch', t: 125, meta: { kills: [121, 125] } }, { type: 'multikill', t: 105, meta: { kills: [103, 105] } }]));

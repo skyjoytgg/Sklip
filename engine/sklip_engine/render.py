@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from .overlays import Word, build_ass, ass_filter, transcribe
+from . import sfx
 from . import mixing
 
 TRACKS = ("game", "mic", "discord", "music")
@@ -83,6 +84,9 @@ class RenderClip:
                                                   # (coupes du teaser : un fondu au noir ferait une pause entre les kills)
     part: str | None = None                       # vidéo YouTube : « game:3 » / « talk » (écran entre deux parties)
     effects: list = field(default_factory=list)   # zoom, tremblement, flash… [{type, start, end, power}] (temps du clip)
+    hook: dict | None = None                      # titre accroche sur ce clip : {text, start, end, first} (temps du clip)
+    sfx: list = field(default_factory=list)       # bruitages : [{kind, t, from}] (temps du clip ; from : s sautées du son)
+    mute_subs: list = field(default_factory=list) # [[début, fin]] (temps du clip) : pas de sous-titres (réplique d'un mate)
 
 
 @dataclass
@@ -178,6 +182,7 @@ def sticker_filter(inp: str, s: dict, k: int, last: str) -> tuple[str, str]:
 # jeu seulement (la webcam ne tremble pas), avant les bulles, les agents et les sous-titres.
 FX_ZOOM = (0.1, 0.18, 0.28)
 FX_ZOOM_SLOW = (0.08, 0.15, 0.25)
+FX_PUNCH_IN = (0.06, 0.1, 0.15)      # « zoom rythmé » : plan resserré tenu pendant une phrase (Sky 07/12)
 FX_SHAKE = (0.008, 0.015, 0.025)
 FX_FLASH = (0.35, 0.55, 0.8)
 FX_GLITCH = (6, 12, 20)                 # décalage rouge / bleu en pixels
@@ -199,6 +204,8 @@ def effects_filter(effects: list, w: int, h: int) -> str:
         u = f"(t-{a:.3f})"
         if typ == "zoom":
             zoom.append(f"{on}*{FX_ZOOM[k]}*if(lt({u},0.08),{u}/0.08,exp(-({u}-0.08)/{d * 0.35:.4f}))")
+        elif typ == "punchin":
+            zoom.append(f"{on}*{FX_PUNCH_IN[k]}*min(1,{u}/0.06)")
         elif typ == "zoomslow":
             zoom.append(f"{on}*{FX_ZOOM_SLOW[k]}*(0.5-0.5*cos(PI*min(1,{u}/{d:.4f})))")
         elif typ == "shake":
@@ -331,6 +338,8 @@ def _clip_cmd(spec: MontageSpec, clip: RenderClip, src: dict, out: str, enc: str
             if delay > 0:
                 chain += f",adelay={int(delay * 1000)}:all=1"
             gate = mic_gate(spec.mic_speech, clip.start, dur) if name == "mic" else None
+            if name == "game" and not gate:
+                gate = impact_duck(clip.sfx, dur)       # son du jeu baissé sous le « boum » (pas de saturation)
             audio_parts.append(chain + f",apad,atrim=0:{dur:.3f}" + (f",{gate}" if gate else "") + f"[t{i}]")
             named[name] = f"[t{i}]"
         if spec.auto_mix:
@@ -353,7 +362,25 @@ def _clip_cmd(spec: MontageSpec, clip: RenderClip, src: dict, out: str, enc: str
     if not fade and clip.fade == 0 and dur > 0.1:
         fade = 0.015                                 # coupe franche : fondu du son à peine audible, évite un « clic »
     afade = f",afade=t=in:st=0:d={fade},afade=t=out:st={dur - fade:.3f}:d={fade}" if fade else ""
-    audio_parts.append(f"{mix},aformat=channel_layouts=stereo{afade}[a]")
+    # Bruitages (whoosh sur la coupe, impact sur un gros kill) : fabriqués par sfx.py, posés à leur instant, APRÈS le
+    # fondu du clip (le whoosh passe la coupe sans être étouffé), puis un limiteur (pas de saturation).
+    fx_labels = []
+    for k, fx in enumerate(clip.sfx or []):
+        kind, at, skip = fx.get("kind"), float(fx.get("t", 0.0)), max(0.0, float(fx.get("from", 0.0)))
+        if kind not in sfx.KINDS or not 0 <= at < dur:
+            continue
+        idx = cmd.count("-i")
+        cmd += ["-i", sfx.sound_file(kind)]
+        trim = f"atrim=start={skip:.3f},asetpts=PTS-STARTPTS," if skip > 0 else ""
+        audio_parts.append(f"[{idx}:a]{trim}aresample=48000,volume={sfx.GAIN[kind] * float(fx.get('volume', 1.0)):.3f},"
+                           f"adelay={int(at * 1000)}:all=1,apad,atrim=0:{dur:.3f},aformat=channel_layouts=stereo[x{k}]")
+        fx_labels.append(f"[x{k}]")
+    if fx_labels:
+        audio_parts.append(f"{mix},aformat=channel_layouts=stereo{afade}[base]")
+        audio_parts.append(f"[base]{''.join(fx_labels)}amix=inputs={1 + len(fx_labels)}:normalize=0:dropout_transition=0,"
+                           f"alimiter=limit=0.95:level=disabled[a]")
+    else:
+        audio_parts.append(f"{mix},aformat=channel_layouts=stereo{afade}[a]")
 
     friend_input, friend_delay = None, 0.0
     if clip.friend and clip.friend.get("file") and os.path.exists(clip.friend["file"]):
@@ -512,6 +539,9 @@ def render_montage(spec: MontageSpec, progress=None) -> str:
                 out = os.path.join(tmp, "outro.mp4")
                 extras.append((None, out, youtube.still_cmd(spec, last, src, last.end - 0.2, out, enc, a, youtube.OUTRO_DUR)))
         n_jobs = len(spec.clips) + len(extras)
+        if progress:
+            progress(0.0, "Sous-titres")
+        _prefetch_words(spec)
 
         def extra(cmd: list[str]) -> None:
             r = subprocess.run(cmd, capture_output=True, text=True)
@@ -580,22 +610,75 @@ def render_montage(spec: MontageSpec, progress=None) -> str:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _words_source(spec: MontageSpec, start: float) -> str:
+    """Piste micro séparée si disponible (meilleure reconnaissance), sinon son mixé de la vidéo."""
+    mic = spec.tracks.get("mic")
+    return "mic" if mic and start >= mic.offset - LATE_TRACKS else "video"   # pas avant le début de la piste
+
+
+def _transcribe_range(spec: MontageSpec, start: float, end: float) -> list[Word]:
+    """Mots prononcés entre start et end (temps du stream), en temps relatif à start."""
+    if _words_source(spec, start) == "mic":
+        mic = spec.tracks["mic"]
+        return transcribe(mic.path, max(0.0, start - mic.offset), end - mic.offset)
+    return transcribe(spec.video, start, end)
+
+
+GROUP_GAP = 20.0      # s : clips à moins de 20 s l'un de l'autre dans le live transcrits ensemble…
+GROUP_MAX = 150.0     # … sur 2 min 30 au plus
+
+
+def _prefetch_words(spec: MontageSpec) -> None:
+    """Sous-titres : un seul passage de Whisper pour des clips voisins dans le live (morceaux d'un clip coupé par le
+    rythme rapide, coupes du teaser) au lieu d'un par clip — export plus rapide, pas de mot coupé à la jointure."""
+    if not spec.subtitles:
+        return
+    groups: list[list] = []
+    for c in sorted((c for c in spec.clips if c.words is None), key=lambda c: c.start):
+        src = _words_source(spec, c.start)
+        g = groups[-1] if groups else None
+        if g and src == g[3] and c.start <= g[1] + GROUP_GAP and max(g[1], c.end) - g[0] <= GROUP_MAX:
+            g[1] = max(g[1], c.end)
+            g[2].append(c)
+        else:
+            groups.append([c.start, c.end, [c], src])
+    for a, b, clips, _ in groups:
+        if len(clips) < 2:
+            continue                                   # clip seul : transcrit comme avant, pendant son rendu
+        words = _transcribe_range(spec, a, b)
+        for c in clips:
+            dur = c.end - c.start
+            c.words = [Word(round(max(0.0, w.start + a - c.start), 3), round(min(dur, w.end + a - c.start), 3), w.text)
+                       for w in words if c.start <= a + (w.start + w.end) / 2 < c.end]
+
+
 def _subtitle_words(spec: MontageSpec, clip: RenderClip) -> list[Word]:
     if clip.words is not None:
         return [w if isinstance(w, Word) else Word(**w) for w in clip.words]
     if not spec.subtitles:
         return []
-    # Piste micro séparée si disponible (meilleure reconnaissance), sinon son mixé de la vidéo.
-    mic = spec.tracks.get("mic")
-    if mic and clip.start >= mic.offset - LATE_TRACKS:    # pas avant le début de la piste (Sklip ouvert en retard)
-        start = clip.start - mic.offset
-        return transcribe(mic.path, max(0.0, start), clip.end - mic.offset)
-    return transcribe(spec.video, clip.start, clip.end)
+    return _transcribe_range(spec, clip.start, clip.end)
+
+
+def impact_duck(fx_list: list, dur: float) -> str | None:
+    """Son du jeu baissé (−6 dB) pendant le « boum » d'un gros kill : le coup de feu du jeu + le boum saturaient."""
+    hits = [float(f.get("t", 0)) for f in fx_list or [] if f.get("kind") == "impact" and 0 <= float(f.get("t", 0)) < dur]
+    if not hits:
+        return None
+    cond = "+".join(f"between(t,{a:.3f},{a + 0.45:.3f})" for a in hits)
+    return f"volume='if({cond},0.5,1)':eval=frame"
+
+
+def _muted(words: list[Word], spans: list) -> list[Word]:
+    """Sous-titres enlevés pendant la réplique d'un mate (deux textes à lire en même temps, Sky 07/12)."""
+    if not spans:
+        return words
+    return [w for w in words if not any(float(a) - 0.1 < (w.start + w.end) / 2 < float(b) + 0.1 for a, b in spans)]
 
 
 def _clip_overlays(spec: MontageSpec, clip: RenderClip, path: str) -> str | None:
-    content = build_ass(spec.fmt, clip.end - clip.start, _subtitle_words(spec, clip), clip.moments,
-                        clip.start, spec.texts)
+    content = build_ass(spec.fmt, clip.end - clip.start, _muted(_subtitle_words(spec, clip), clip.mute_subs), clip.moments,
+                        clip.start, {**spec.texts, "hookAt": clip.hook})
     if not content:
         return None
     with open(path, "w", encoding="utf-8") as f:

@@ -64,3 +64,13 @@ test('webcam : trouvée toute seule, sinon réglage manuel', () => {
   assert.deepEqual(p.pickCam({ ...manual, auto: false }, det), { cam: { x: 0.7, y: 0.7, w: 0.3, h: 0.3 }, source: 'manual' });
   assert.deepEqual(p.pickCam({ ...manual, enabled: false }, det), { cam: null, source: 'none' });
 });
+
+test('ancien live : mis à jour en arrière-plan (rires / cris du 07/12, piste Discord)', () => {
+  const pl = require('../src/main/pipeline');
+  assert.strictEqual(pl.needsVoiceRefresh({ video: 'v.mkv' }), true);
+  assert.strictEqual(pl.needsVoiceRefresh({ video: 'v.mkv', voice_v: 3 }), true);              // pas encore Discord
+  assert.strictEqual(pl.needsVoiceRefresh({ video: 'v.mkv', voice_v: 3, discord_speech: [] }), false);
+  assert.strictEqual(pl.needsVoiceRefresh({ video: 'v.mkv', voice_v: 2, discord_speech: [] }), true);
+  const es = pl.editorSession({ clips: { kills: [] }, themes: ['kills'], discord_speech: [[5, 6], [1, 2]] }, 'kills');
+  assert.deepStrictEqual(es.discordSpeech, [[1, 2], [5, 6]]);
+});

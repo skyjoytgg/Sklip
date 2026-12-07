@@ -1167,3 +1167,91 @@ Choix de Sky : détourage par mini IA (MODNet), YouTube « comme TikTok », VOD 
     - serveur : pseudos Discord coupés sans moitié d'emoji ; la relecture ne lit que les dépôts utiles (après le début
       du moment bloqué), plus rapide sur un long live.
     Restent connus : notes non relues si Sklip est fermé dans les 40 s après la fin de l'enregistrement.
+
+## 07/12/2026 — « un meilleur montage » (Sky)
+Sky : « le montage automatique n'est pas forcément au top… je voudrais un meilleur montage en soit ». Réponses à mes
+questions : sous-titres = « style pas joli » ; pour TikTok : titre accroche, zooms dynamiques, rythme plus rapide,
+bruitages de transition ; style par défaut : Surligné.
+1. **Clip ajouté à sa place dans la timeline** (et plus à la fin) : `chronoIndex` — avant le premier clip (hors teaser)
+   qui commence plus tard dans le live. Le clip ajouté est sélectionné.
+2. **Moins de faux rires / cris** (live du 06/12 : 23 → 4, tous de vrais rires) : `voice.rhythm` refuse un « rythme »
+   dont le maximum est au bord de la plage (la pente d'un son continu, pas des « ha » répétés) ; sans texte, rire
+   seulement si rythme ≥ 0,8 ; cri = 5 mots au plus, surtout des exclamations. Les anciennes sessions gardent leurs
+   faux rires jusqu'à une nouvelle analyse.
+3. **Styles de sous-titres** : Surligné (bloc violet derrière le mot dit, par défaut), Un mot à la fois (gros mot qui
+   « pop », blanc / jaune), Classique (l'ancien). Choix sous « Sous-titres » ; même rendu dans l'aperçu (3 mots).
+4. **Bloc « Montage TikTok »** dans l'éditeur (pas en vidéo YouTube) :
+   - **Titre accroche** 2,5 s au début, tiré du meilleur moment (« Ace en 6 secondes », « 3 kills en 4 secondes »,
+     « Clutch 1v3 »…), modifiable ; en 9:16 sur la jonction webcam / jeu (pas sur le visage) ;
+   - **Bruitages** (à l'export) : « whoosh » quand on saute à un autre passage du live, « boum » sur le dernier kill
+     d'un ace, d'un clutch ou d'un multi-kill de 3+. Sons fabriqués par Sklip (`engine/sklip_engine/sfx.py`), aucun
+     droit d'auteur ;
+   - **Rythme rapide** : dans chaque clip, les passages de plus de 3,5 s sans phrase du streamer, de pote ni de kill
+     sont coupés (coupe sèche, 0,6 s gardées de chaque côté), fait d'office sur un nouveau montage ; « Les remettre »
+     revient en arrière (et reste coupé au montage suivant). Il faut la piste micro.
+5. **Zoom rythmé** (nouvel effet, actif par défaut) : plan un peu resserré une phrase sur deux du streamer ; petit
+   zoom au début d'un rire ou d'un cri.
+Tests : `app/test/montage-tiktok.test.js`, `engine/tests/test_montage_tiktok.py`, rendu réel dans `test_render.py`.
+6. **Avant publication (Sky : « anticipe des bugs, améliorations, optimisation »)** :
+   - « Les remettre » (rythme rapide) restaurait une copie du montage d'avant : le teaser disparaissait et les
+     retouches faites depuis étaient perdues. Maintenant seuls les morceaux coupés par le rythme rapide (`tightCut`)
+     sont recollés à leur clip ; teaser, clips ajoutés, mises en page et coupes à la main restent. Plus de copie du
+     montage dans le fichier sauvegardé ;
+   - l'export automatique à la fin du live n'avait pas le rythme rapide : ajouté (comme l'éditeur) ;
+   - vidéo YouTube : pas de zoom rythmé (un plan qui bouge toutes les deux phrases pendant 10 min fatigue), sauf coché ;
+   - deux exports en même temps pouvaient écrire le même fichier de bruitage temporaire : nom unique ;
+   - emojis tapés dans le titre accroche : enlevés à l'export (absents de la police → carré vide) ;
+   - mesuré : le zoom rythmé ajoute ~1 s de calcul pour 20 s de vidéo (laissé, autre réglage d'image peu utile).
+7. **Deuxième relecture avant publication** :
+   - « Les remettre » ne suivait pas au montage suivant du même thème (le 2e d'après était de nouveau coupé) : suivi ;
+   - habitude apprise : si le streamer remet presque toujours les temps morts (3 montages au moins), le rythme rapide
+     n'est plus fait d'office (éditeur et export automatique) ;
+   - teaser fait avant le rythme rapide : il garde tous les kills du moment, même éloignés ;
+   - titre accroche en 16:9 : il touchait la webcam (en haut à gauche) → resserré au centre, sur 2 lignes si besoin.
+8. **Troisième relecture** :
+   - éditeur plus fluide sur un long live : les phrases du streamer sont cherchées par moitiés (zoom rythmé, rythme
+     rapide) au lieu d'être toutes relues à chaque image — timeline 10 fois plus rapide sur le live du 06/12
+     (1 803 phrases) ; phrases triées une fois au chargement par sécurité ;
+   - emojis du titre accroche aussi enlevés dans l'aperçu (comme à l'export).
+9. **Effets qui se superposent** (Sky : « les effets zoom ou tremblement se superposent, et pour un kill j'ai deux
+   effets ») — live du 06/12 : 11 clips sur 23 du montage Kills (Sky avait déjà retiré à la main les deux effets d'un
+   même kill). Causes : sur le dernier kill d'un multi-kill / ace, zoom punch + tremblement (qui zoome déjà) ; zoom
+   rythmé + zoom d'un kill qui s'additionnaient. Maintenant (`effects-model.settle`) :
+   - un seul effet de mouvement à la fois (zoom, zoom rythmé, tremblement, zoom lent) : le suivant prend le relais ;
+   - le kill qui tremble n'a pas de zoom en plus (s'il est retiré à la main, le zoom revient) ; pareil pour le kill
+     qui gagne un clutch avec le zoom lent ;
+   - pas de zoom rythmé pendant l'action ; un effet posé à la main passe avant les effets auto.
+   Vérifié : 0 chevauchement sur les 3 montages du 06/12 (160 effets).
+   Problèmes du même genre trouvés et réglés : gros textes (« 2 KILLS », « ACE », « CLUTCH 1V3 ») au même endroit
+   l'un sur l'autre → le précédent s'arrête quand le suivant arrive ; titre accroche au même endroit que les bulles
+   du chat et les répliques des mates → elles attendent la fin du titre (aperçu et export).
+10. **Autres problèmes du même genre** (Sky : « tu as des idées de problèmes dans ce genre ? » → « tout ») :
+    1. *Même passage deux fois* : ajouter (ou cocher) un moment qui tombe dans un clip, ou dont la fenêtre en recouvre
+       une bonne partie, agrandit ce clip au lieu d'en créer un 2e (le kill et le multi-kill qui le contient).
+    2. *Clips coupés en pleine phrase* : le moteur calait les bords à l'analyse, mais la durée choisie et les
+       habitudes les redéplaçaient (montage Kills du 06/12 : 13 bords en pleine phrase). `fitEdges` à la création
+       du montage (éditeur et export auto) et pour un clip ajouté : début reculé au début de la phrase (≤ 2,5 s), fin
+       prolongée jusqu'à sa fin (≤ 3 s), sinon un bout de phrase de moins d'1 s au bord est enlevé ; jamais de kill
+       perdu. 06/12 : 13 → 2 (les 2 restants : très longues phrases).
+    3. *Teaser surchargé* : un seul effet par coupe d'une seconde (le plus fort), pas de « boum ».
+    4. *Texte en double* : pas de « 3 KILLS » / « ACE » sous le titre accroche « 3 KILLS EN 11 SECONDES » (décalé
+       après le titre, ou enlevé s'il serait fini).
+    5. *Deux textes à lire* : pas de sous-titres pendant qu'une réplique de mate est à l'écran (aperçu et export).
+    6. *Pote coupé* : l'analyse écoute aussi la piste Discord (en même temps que la voix du streamer, cache
+       `discord_speech.json`, `session.discord_speech`) ; le rythme rapide ne coupe jamais pendant qu'un pote parle.
+       Anciens lives : il faut relancer l'analyse (la voix déjà écoutée est reprise, seule la piste Discord est lue).
+    7. *Whoosh* : centré sur la coupe (la montée à la fin du clip d'avant, le plus fort pile sur la coupe, `from`
+       0,18 s) et posé après le fondu du clip (plus étouffé).
+    8. *Boum + son du jeu* : son du jeu baissé de moitié 0,45 s sous le boum, limiteur sur le mix du clip.
+11. **Encore des améliorations** (Sky : « d'autres améliorations ? » → « tout ») :
+    - **Anciens lives mis à jour tout seuls** : erreur trouvée — une réanalyse gardait les anciens faux rires quand il
+      y avait une piste micro (voice.json réutilisé). `VOICE_VERSION` 3 : refait pour tout le monde. Et à l'ouverture
+      d'un ancien live dans l'éditeur, en arrière-plan (pas pendant une analyse ni un enregistrement), commande moteur
+      `refresh-voice` : rires / cris refaits, morts drôles recalculées, piste Discord écoutée, clips proposés refaits ;
+      les montages enregistrés ne sont pas touchés. L'éditeur affiche « ✓ Mis à jour : 21 → n rires / cris ».
+    - **Bruitages entendus dans l'aperçu** (mêmes fichiers qu'à l'export, commande moteur `sfx`).
+    - **Titres accroche au choix** : celui tiré du moment, ta phrase du moment (sous-titres), un classique — un clic.
+    - **Export plus rapide** : un seul passage de Whisper pour les clips voisins dans le live (morceaux coupés par le
+      rythme rapide, coupes du teaser) au lieu d'un par clip ; plus de mot coupé à la jointure.
+    - **Bruitages Léger / Normal / Fort** (×0,6 / ×1 / ×1,5).
+    - **« Un mot à la fois »** : même alternance blanc / jaune dans l'aperçu qu'à l'export (rang du mot dans le clip).

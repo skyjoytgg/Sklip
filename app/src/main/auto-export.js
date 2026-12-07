@@ -21,7 +21,11 @@ function plan(session, { formats = ['9x16'], cam, channel = '', teaser = true, s
       let project = M.createProject({ clips, streamDuration: es.stream.duration, fmt, bgm: bgm || undefined });
       project = S.applyStyle(project, style).project;                 // les habitudes du streamer
       if (M.isLongTheme(theme)) project = M.asYoutube(project, theme);
-      else if (teaser && S.wantsTeaser(style)) project = M.setTeaser(project);
+      else {
+        project = M.fitEdges(project, es.speech || []);              // pas de clip coupé en pleine phrase
+        if (teaser && S.wantsTeaser(style)) project = M.setTeaser(project);
+        if (S.wantsFast(style)) project = M.tightenProject(project, es.speech || [], es.discordSpeech || []);   // rythme rapide
+      }
       const post = M.suggestPost(project, { streamTitle: es.stream.title, theme, channel });
       const output = path.join(session.folder, 'montages', `sklip_${theme}_${fmt}.mp4`);
       out.push({ theme, fmt, project, output, post, cam: es.cam, tracks: es.tracks || {}, speech: es.speech || [], channel, faces });

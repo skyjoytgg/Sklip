@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from './api.js';
 import { Editor } from './editor.jsx';
@@ -424,6 +424,8 @@ function App() {
   const [news, setNews] = useState(null);   // nouveautés à montrer (seulement à ceux qui utilisaient déjà Sklip)
   const [obs, setObs] = useState({ connected: false, streaming: false, recording: false });
   const [session, setSession] = useState(null);
+  const sessionRef = useRef(null);
+  sessionRef.current = session;
   const [analysis, setAnalysis] = useState({ running: false });
   const [ready, setReady] = useState(null);     // montages prêts après un live
   const openSession = async (folder, theme) => {
@@ -442,6 +444,17 @@ function App() {
       api.onAnalysisState((s) => setAnalysis(s)),
       api.onEngineProgress((p) => p.command === 'analyze' && setAnalysis((a) => (a.running ? { ...a, ...p } : a))),
       api.onAnalysisDone((d) => { setReady(d); api.getSettings().then(setSettings); }),
+      // Ancien live mis à jour en arrière-plan (rires / cris, Discord) : la liste des moments et les clips proposés
+      // changent, le montage en cours non.
+      api.onSessionRefreshed(async (d) => {
+        const norm = (x) => String(x || '').replace(/\\/g, '/').toLowerCase();
+        const cur = sessionRef.current;
+        if (!cur || norm(cur.stream && cur.stream.folder) !== norm(d.folder)) return;
+        const s = await api.editorSession(cur.folderKey, cur.theme).catch(() => null);
+        if (!s) return;
+        setSession((c) => (c && c.theme === cur.theme && norm(c.stream.folder) === norm(d.folder)
+          ? { ...c, moments: s.moments, clips: s.clips, discordSpeech: s.discordSpeech, refreshed: d } : c));
+      }),
       api.onObsStatus((s) => setObs((o) => ({ ...o, ...s }))),
       api.onObsState((s) => setObs((o) => ({ ...o, ...s }))),
       api.onObsEvent((e) => {
