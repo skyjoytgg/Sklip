@@ -324,6 +324,33 @@ function StorageBlock() {
       {info.old.length > 0 && <div className="note">Tes lives d'avant restent dans Sklip, là où ils étaient : {info.old.join(', ')}.</div>}
       {info.recording && <div className="note">Pendant un live, le disque ne change pas : tu pourras le changer après.</div>}
       {err && <div className="bad">{err}</div>}
+      <CompilCopies />
+    </div>);
+}
+
+/** Copies de tes clips déposés (Montage avec mes clips) : place prise, et ménage des montages déjà exportés. */
+function CompilCopies() {
+  const mo = (n) => (n < 1e9 ? `${Math.max(1, Math.round(n / 1e6))} Mo` : `${(n / 1e9).toFixed(1).replace('.', ',')} Go`);
+  const [c, setC] = useState(null);
+  const [done, setDone] = useState(null);
+  useEffect(() => { api.compilCopies().then(setC).catch(() => {}); }, []);
+  if (!c || !c.items.length) return null;
+  const freeable = c.items.filter((x) => x.exported || x.orphan);
+  const free = freeable.reduce((n, x) => n + x.size, 0);
+  const clean = async () => {
+    if (!window.confirm(`Supprimer ${freeable.length} copie(s) (${mo(free)}) ?
+
+Ce sont les copies assemblées des montages « Mes clips » déjà exportés : tes vidéos exportées et tes clips Medal d'origine ne bougent pas, mais tu ne pourras plus retoucher ces montages.`)) return;
+    const r = await api.compilCleanup();
+    setDone(r);
+    setC(r);
+  };
+  return (
+    <div className="note compil-copies">
+      📼 Copies de tes clips déposés (« Montage avec mes clips ») : <b>{mo(c.total)}</b> ({c.items.length} montage{c.items.length > 1 ? 's' : ''}).
+      {free > 0 && <button className="btn ghost sm" onClick={clean} title="Seulement les montages déjà exportés (et les copies qui ne servent plus)">
+        Libérer {mo(free)}</button>}
+      {done && <span className="bug-ok"> ✓ {mo(done.freed)} libérés</span>}
     </div>);
 }
 
@@ -442,11 +469,15 @@ function App() {
   const openClips = () => setDropIn({ files: [] });
   const pageRef = useRef(page);
   pageRef.current = page;
-  const startCompil = async (files, best) => {
+  // Un montage « Mes clips » est ouvert dans l'éditeur : les clips glissés peuvent s'y ajouter (Sky 08/12).
+  const appendTo = page === 'montage' && session && session.parts ? { folder: session.stream.folder, title: session.stream.title } : null;
+  const startCompil = async (files, best, mode = 'new') => {
+    const target = mode === 'append' ? appendTo : null;
     setDropIn(null);
     setPage('accueil');                          // l'avancement s'affiche sur l'accueil, comme une analyse
     try {
-      const r = await api.compilStart(files, best);
+      const r = target ? await api.compilAppend(target.folder, files, best) : await api.compilStart(files, best);
+      if (target && r && r.folder) { await openSession(r.folder, 'compil'); return; }
       // Prêt : ouvert dans l'éditeur, sauf si tu es en train de monter autre chose (la bannière « prêts » le propose).
       if (r && r.folder && pageRef.current !== 'montage') await openSession(r.folder, 'compil');
     } catch (e) {
@@ -455,7 +486,7 @@ function App() {
   };
   const openSession = async (folder, theme) => {
     const s = await api.editorSession(folder, theme);
-    if (s) { setSession({ ...s, folderKey: folder }); setPage('montage'); }
+    if (s) { setSession({ ...s, folderKey: folder, opened: Date.now() }); setPage('montage'); }
   };
   useEffect(() => {
     api.getSettings().then((s) => {
@@ -497,7 +528,7 @@ function App() {
     <div className="app">
       <Sidebar page={page} setPage={setPage} obs={obs} analysis={analysis} />
       {dragging && <DropVeil />}
-      {dropIn && <DropClips incoming={dropIn} onClose={() => setDropIn(null)} onStart={startCompil} />}
+      {dropIn && <DropClips incoming={dropIn} onClose={() => setDropIn(null)} onStart={startCompil} appendTo={appendTo} />}
       {news && news.includes('bot-discord') && (() => {
         const close = async () => { setNews([]); setSettings(await api.updateSettings({ newsSeen: allNewsSeen() })); };
         return <BotTuto onClose={close} onSetup={() => {
@@ -508,7 +539,7 @@ function App() {
       <main className={page === 'montage' ? 'full' : ''}>
         {page === 'clips' && <Clips setPage={setPage} />}
         {page === 'montage' && !session && <NoSession settings={settings} openSession={openSession} setPage={setPage} onClips={openClips} />}
-        {page === 'montage' && session && <Editor key={`${session.stream.folder}|${session.theme}|${session.target}`} session={session} onBack={() => setPage('accueil')} onClips={openClips}
+        {page === 'montage' && session && <Editor key={`${session.stream.folder}|${session.theme}|${session.target}|${session.opened || 0}`} session={session} onBack={() => setPage('accueil')} onClips={openClips}
           onTheme={(th) => openSession(session.folderKey, th)}
           onRetarget={async (secs) => {
             try {

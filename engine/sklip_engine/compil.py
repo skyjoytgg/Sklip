@@ -11,6 +11,8 @@ import json
 import os
 import subprocess
 
+import numpy as np
+
 from .moments import Clip, Moment, moments_to_clips
 
 W, H, FPS = 1920, 1080, 60
@@ -45,6 +47,112 @@ def clip_info(path: str) -> dict | None:
             "format": list(fmt)}
 
 
+# --- Clips qui se chevauchent (Sky 08/12) -------------------------------------------------------------------------
+# Medal enregistre « les N dernières secondes » : deux clips pris l'un après l'autre contiennent souvent le même
+# passage (et donc le même kill deux fois). On compare l'enveloppe du son (volume toutes les 10 ms) : le début du
+# clip suivant retrouvé dans le précédent = passage en double, coupé (ou clip entier laissé de côté s'il est dedans).
+ENV_RATE = 100          # valeurs par seconde
+MATCH_WIN = 3.0         # s : début du clip cherché dans l'autre
+MIN_OVERLAP = 1.0       # s : chevauchement plus court ignoré
+MATCH_CORR = 0.9        # ressemblance minimale (corrélation de l'enveloppe en dB)
+
+
+def sound_envelope(path: str) -> np.ndarray | None:
+    """Volume (dB) toutes les 10 ms, ou None sans son."""
+    try:
+        out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                              "-f", "f32le", "-"], capture_output=True, timeout=600).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    x = np.frombuffer(out, dtype=np.float32)
+    hop = 8000 // ENV_RATE
+    n = len(x) // hop
+    if n < ENV_RATE * MIN_OVERLAP:
+        return None
+    e = np.sqrt(np.mean(x[:n * hop].reshape(n, hop).astype(np.float64) ** 2, axis=1))
+    return 20 * np.log10(e + 1e-5)
+
+
+def _corr(a: np.ndarray, b: np.ndarray) -> float:
+    a, b = a - a.mean(), b - b.mean()
+    d = np.sqrt((a * a).sum() * (b * b).sum())
+    return float((a * b).sum() / d) if d > 0 else 0.0
+
+
+def find_start_in(big: np.ndarray, small: np.ndarray) -> float | None:
+    """Où (s) le début de `small` se retrouve dans `big`, ou None. Le chevauchement doit faire au moins
+    MIN_OVERLAP s, ressembler sur toute sa longueur et ne pas être un silence."""
+    w = min(int(MATCH_WIN * ENV_RATE), len(small))
+    minw = int(MIN_OVERLAP * ENV_RATE)
+    head = small[:w]
+    if w < minw or head.std() < 2.0:                    # début trop court ou plat : pas de comparaison sûre
+        return None
+    best, best_o = MATCH_CORR, None
+    full = len(big) - w + 1
+    if full > 0:                                         # fenêtre entière : calcul d'un coup
+        from numpy.lib.stride_tricks import sliding_window_view
+        win = sliding_window_view(big, w)
+        h = head - head.mean()
+        wc = win - win.mean(axis=1, keepdims=True)
+        den = np.sqrt((wc * wc).sum(axis=1) * (h * h).sum())
+        c = np.where(den > 0, wc @ h / np.where(den > 0, den, 1), 0.0)
+        k = int(np.argmax(c))
+        if c[k] > best:
+            best, best_o = float(c[k]), k
+    for o in range(max(0, full), len(big) - minw + 1):   # fin de `big` : chevauchement plus court que la fenêtre
+        n = len(big) - o
+        c = _corr(big[o:], small[:n])
+        if c > best and small[:n].std() >= 2.0:
+            best, best_o = c, o
+    if best_o is None:
+        return None
+    n = min(len(small), len(big) - best_o)               # vérification sur tout le passage commun
+    a, b = big[best_o:best_o + n], small[:n]
+    if _corr(a, b) < MATCH_CORR - 0.05 or np.median(np.abs(a - b)) > 3.0:
+        return None
+    return best_o / ENV_RATE
+
+
+def remove_overlaps(items: list[dict], keep_first: bool = False) -> tuple[list[dict], list[dict]]:
+    """Retire les passages en double entre clips déposés. Chaque item reçoit `trim` (s coupées au début) et
+    `duration` (durée gardée). Renvoie (items gardés, notes [{name, kind: "cut"|"dup", seconds, of}]).
+    `keep_first` : le 1er item (vidéo d'un montage existant) n'est jamais coupé ni retiré."""
+    envs = [sound_envelope(it["path"]) if it.get("audio") else None for it in items]
+    kept: list[int] = []
+    notes: list[dict] = []
+    name = lambda it: os.path.splitext(os.path.basename(it["path"]))[0]
+    for j, it in enumerate(items):
+        it.setdefault("trim", 0.0)
+        drop = False
+        for i in reversed(kept):
+            a, ea, eb = items[i], envs[i], envs[j]
+            if ea is None or eb is None:
+                continue
+            a_end = a["trim"] + a["duration"]                # fin gardée du clip i (dans le fichier i)
+            o = find_start_in(ea[:int(a_end * ENV_RATE)], eb)
+            if o is not None and o + MIN_OVERLAP <= a_end:
+                over = a_end - o                              # secondes du début de j déjà dans i
+                if over >= it["duration"] - MIN_OVERLAP:
+                    drop = True
+                    notes.append({"name": name(it), "kind": "dup", "seconds": round(it["duration"], 1), "of": name(a)})
+                else:
+                    it["trim"] = round(over, 2)
+                    it["duration"] = round(it["duration"] - over, 3)
+                    notes.append({"name": name(it), "kind": "cut", "seconds": round(over, 1), "of": name(a)})
+                break
+            if keep_first and i == 0:
+                continue
+            p = find_start_in(eb, ea[int(a["trim"] * ENV_RATE):int(a_end * ENV_RATE)])
+            if p is not None and p + a["duration"] <= len(eb) / ENV_RATE + 0.2:
+                # le clip i est tout entier dans j (j est plus long) : i laissé de côté, j gardé
+                kept.remove(i)
+                notes.append({"name": name(a), "kind": "dup", "seconds": round(a["duration"], 1), "of": name(it)})
+                break
+        if not drop:
+            kept.append(j)
+    return [items[k] for k in kept], notes
+
+
 COPY_VIDEO = ("h264", "hevc")
 COPY_AUDIO = ("aac",)
 
@@ -53,7 +161,7 @@ def same_format(items: list[dict]) -> bool:
     """Clips collables tels quels (sans réencoder, quelques secondes au lieu de minutes) : même codec, même taille
     (1920×1080, celle que l'analyse connaît), même fréquence d'images, même son — c'est le cas des clips Medal
     enregistrés avec les mêmes réglages."""
-    if not items or any(not it.get("audio") or not it.get("format") for it in items):
+    if not items or any(not it.get("audio") or not it.get("format") or it.get("trim") for it in items):
         return False
     f = items[0]["format"]
     return (all(it["format"] == f for it in items) and f[0] in COPY_VIDEO and (f[1], f[2]) == (W, H)
@@ -88,7 +196,7 @@ def assemble_cmd(items: list[dict], out: str, encoder: str) -> list[str]:
     from .render import encoder_args
     cmd = ["ffmpeg", "-v", "error", "-y", "-progress", "pipe:1", "-nostats"]
     for it in items:
-        cmd += ["-i", it["path"]]
+        cmd += [*(["-ss", f"{it['trim']:.3f}"] if it.get("trim") else []), "-i", it["path"]]
     graph, pairs = [], []
     for i, it in enumerate(items):
         d = f"{it['duration']:.3f}"
@@ -106,9 +214,10 @@ def assemble_cmd(items: list[dict], out: str, encoder: str) -> list[str]:
     return cmd
 
 
-def assemble(files: list[str], out: str, progress=None) -> dict:
-    """Met les clips bout à bout dans `out`. Renvoie {video, parts: [{file, name, start, end}], skipped: [fichiers]}.
-    `parts` : où chaque clip déposé se trouve dans la vidéo de travail (secondes)."""
+def assemble(files: list[str], out: str, progress=None, keep_first: bool = False) -> dict:
+    """Met les clips bout à bout dans `out`. Renvoie {video, parts: [{file, name, start, end}], skipped: [fichiers],
+    overlaps: [notes de remove_overlaps]}. `parts` : où chaque clip déposé se trouve dans la vidéo de travail (s).
+    `keep_first` : le 1er fichier est la vidéo d'un montage existant (ajout de clips), jamais coupée."""
     from .render import detect_encoder
     report = progress or (lambda f, m: None)
     items, skipped = [], []
@@ -120,6 +229,10 @@ def assemble(files: list[str], out: str, progress=None) -> dict:
             skipped.append(f)
     if not items:
         raise ValueError("Aucune vidéo lisible parmi les fichiers déposés.")
+    overlaps = []
+    if len(items) > 1:
+        report(0.0, "Recherche des passages en double")
+        items, overlaps = remove_overlaps(items, keep_first)
     parts, t = [], 0.0
     for it in items:
         parts.append({"file": it["path"], "name": os.path.splitext(os.path.basename(it["path"]))[0],
@@ -133,7 +246,7 @@ def assemble(files: list[str], out: str, progress=None) -> dict:
     if same_format(items) and _concat_copy(items, tmp):
         os.replace(tmp, out)
         report(1.0, "Clips assemblés")
-        return {"video": os.path.abspath(out), "parts": parts, "skipped": skipped, "method": "copy"}
+        return {"video": os.path.abspath(out), "parts": parts, "skipped": skipped, "method": "copy", "overlaps": overlaps}
     enc = detect_encoder()
     for attempt in (enc, "libx264") if enc != "libx264" else ("libx264",):
         proc = subprocess.Popen(assemble_cmd(items, tmp, attempt), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -148,7 +261,7 @@ def assemble(files: list[str], out: str, progress=None) -> dict:
         raise RuntimeError(f"Assemblage des clips impossible : {err.strip()[-400:]}")
     os.replace(tmp, out)
     report(1.0, "Clips assemblés")
-    return {"video": os.path.abspath(out), "parts": parts, "skipped": skipped, "method": "encode"}
+    return {"video": os.path.abspath(out), "parts": parts, "skipped": skipped, "method": "encode", "overlaps": overlaps}
 
 
 def pick_clips(moments: list[Moment], parts: list[dict], best: bool = True) -> list[Clip]:

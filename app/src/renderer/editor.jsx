@@ -8,6 +8,7 @@ import { MOMENT_INFO } from './demo-data.js';
 import { api } from './api.js';
 import { Tour, EDITOR_TOUR, tourSteps } from './tour.jsx';
 import { THEMES, OTHER_THEMES, durationLabel } from './constants.js';
+import { overlapNote } from './compil-model.js';
 import { chatBubbleImage, userColor } from './chat-bubble.js';
 import { CapcutButton } from './clips.jsx';
 import { voiceTextImage } from './voice-card.js';
@@ -21,7 +22,12 @@ const mainMoment = (clip) => [...(clip.moments || [])].sort((a, b) => (b.score |
 
 function initProject(session) {
   // Montage déjà retouché (sauvegardé dans le dossier du stream) : on le reprend tel quel.
-  if (session.project && session.project.clips) return M.attachReactions(M.dropBrokenSubs({ ...M.createProject({}), ...session.project }), session.reactions);
+  if (session.project && session.project.clips) {
+    const saved = M.dropBrokenSubs({ ...M.createProject({}), ...session.project });
+    // Clips ajoutés depuis (« Montage avec mes clips » → Ajouter) : à la fin du montage retouché.
+    const grown = session.parts ? M.appendParts(saved, session.parts, session.clips, session.moments, session.stream.duration) : saved;
+    return M.attachReactions(grown, session.reactions);
+  }
   const clips = session.clips.map((c) => ({
     ...c, moments: session.moments.filter((m) => m.t >= c.start && m.t <= c.end),
   }));
@@ -1085,6 +1091,8 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                 </select>
               ) : ` ${durationLabel(session.target)}`}
               {retargeting && <span className="note">Sklip refait le montage…</span>}</div>
+            {overlapNote(session.overlaps) && (
+              <div className="note ed-overlaps" title={overlapNote(session.overlaps).details}>{overlapNote(session.overlaps).short}</div>)}
           </div>
         </div>
         <div className="row">

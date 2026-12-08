@@ -217,10 +217,21 @@ def cmd_analyze(p):
                           on_folder=lambda path: emit("folder", path=path), compil=p.get("compil"))
 
 
+def cmd_clip_info(p):
+    """Durée (et lisibilité) des clips déposés, pour la fenêtre « Montage avec mes clips »."""
+    from .compil import clip_info
+    out = []
+    for f in p.get("files") or []:
+        info = clip_info(f)
+        out.append({"path": f, "duration": round(info["duration"], 2) if info else None, "ok": bool(info)})
+    return out
+
+
 def cmd_assemble(p):
     """Clips déposés (Medal ou autres) mis bout à bout dans une vidéo de travail (voir compil.py)."""
     from .compil import assemble
-    return assemble(p["files"], p["out"], progress=lambda f, msg: emit("progress", fraction=round(f, 3), message=msg))
+    return assemble(p["files"], p["out"], progress=lambda f, msg: emit("progress", fraction=round(f, 3), message=msg),
+                    keep_first=bool(p.get("keep_first")))
 
 
 def cmd_refresh_voice(p):
@@ -323,6 +334,7 @@ COMMANDS = {
     "retarget": cmd_retarget,
     "refresh-voice": cmd_refresh_voice,
     "assemble": cmd_assemble,
+    "clip-info": cmd_clip_info,
     "sfx": cmd_sfx,
     "render": cmd_render,
     "thumbnail": make_thumbnail,

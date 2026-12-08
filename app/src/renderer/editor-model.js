@@ -142,6 +142,21 @@ function clampToPart(p, ref, start, end) {
   // Trop court une fois rogné : au moins MIN_CLIP (ou tout le clip déposé s'il est plus court).
   return { start: round(Math.max(part.start, Math.min(s, part.end - MIN_CLIP))), end: round(Math.min(part.end, Math.max(e, part.start + MIN_CLIP))) };
 }
+/**
+ * Clips ajoutés à un montage « Mes clips » déjà retouché (Sky 08/12) : les nouveaux clips déposés (parts en plus)
+ * arrivent à la fin, avec les morceaux proposés par Sklip ; tout ce qui était déjà retouché ne bouge pas.
+ */
+function appendParts(p, parts, clips = [], moments = [], streamDuration = null) {
+  const known = (p.parts || []).length;
+  if (!parts || parts.length <= known) return p;
+  const fresh = parts.slice(known);
+  const inFresh = (t) => fresh.some((x) => x.start <= t && t < x.end);
+  const added = clips.filter((c) => inFresh((c.start + c.end) / 2))
+    .map((c) => makeClip({ ...c, moments: moments.filter((m) => m.t >= c.start && m.t <= c.end) }));
+  return { ...p, parts: parts.map(({ name, start, end }) => ({ name, start, end })), clips: [...p.clips, ...added],
+    streamDuration: streamDuration ?? p.streamDuration };
+}
+
 /** « Clip entier » : le morceau reprend tout son clip déposé (avec tous ses moments). */
 function wholeClip(p, id, moments = []) {
   const c = p.clips.find((x) => x.id === id);
@@ -1438,7 +1453,7 @@ module.exports = {
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
   LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, idleSpans, tightenProject, tightSeconds, isTight, untighten,
-  smoothEdges, fitEdges, muteSubs, COMPIL_THEME, partAt, clampToPart, wholeClip, WHOOSH_PEAK, SFX_GAIN, SFX_LEVELS, sfxLevel, hookIdeas, wordRank, HOOK_DUR, SUB_STYLES, subStyleOf, autoHook, hookOf, hookForClips, hookCovers, afterHook, sfxForClips, chronoIndex, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
+  smoothEdges, fitEdges, muteSubs, COMPIL_THEME, partAt, clampToPart, wholeClip, appendParts, WHOOSH_PEAK, SFX_GAIN, SFX_LEVELS, sfxLevel, hookIdeas, wordRank, HOOK_DUR, SUB_STYLES, subStyleOf, autoHook, hookOf, hookForClips, hookCovers, afterHook, sfxForClips, chronoIndex, teaserCuts, setTeaser, hasTeaser, TEASER_MAX, isMomentUsed, isMomentHidden, hideMoment, setGlobalVolume, setClipVolume, effectiveVolume, hasLiveMusic, setLiveMusic, toRenderSpec, suggestPost,
   REACTION_MODES, PIP_POSITIONS, CUT_DURATIONS, attachReactions, setFriend, friendAt,
   chatNear, gameChatNear, gameChatFromSession, carryChoices, GAME_CHAT_COLORS, chatReadTime, isChatShown, toggleChat, moveChat, chatAt, chatPlacement, chatWidth,
   voiceShown, setVoice, setVoiceTimes, parseClock, fmtClock, addVoice, removeVoice, voiceAt, voicePlacement,

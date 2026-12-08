@@ -255,13 +255,18 @@ def round_at(rounds: list[Round], time: float) -> Round | None:
     return None
 
 
-def group_kills(kill_times: list[float], rounds: list[Round], knives: list[float] | None = None) -> list[Moment]:
+def group_kills(kill_times: list[float], rounds: list[Round], knives: list[float] | None = None,
+                cuts: list[float] | None = None) -> list[Moment]:
     """Transforme les kills en moments : kill seul, multi-kill (2-4 dans le round) ou ace (5).
 
     Un multi-kill / ace donne un seul moment, placé au dernier kill, dont le clip commence avant le premier
     (meta.t_start). Un kill hors de tout round reconnu reste un kill simple.
     `knives` : kills faits au couteau (meta.knives, bonus de score).
+    `cuts` : vidéo faite de clips déposés (compil.py) — où commence chaque clip. Les kills de deux clips ne sont
+    jamais additionnés, même si les deux affichent le même score (Sky 08/12 : 2 + 3 kills = un faux ace).
     """
+    import bisect
+    cuts = sorted(cuts or [])
     knives = knives or []
 
     def kn(ts):
@@ -275,9 +280,9 @@ def group_kills(kill_times: list[float], rounds: list[Round], knives: list[float
         if r is None:
             loose.append(kt)
         else:
-            by_round.setdefault((r.game, r.number), []).append(kt)
+            by_round.setdefault((bisect.bisect_right(cuts, kt), r.game, r.number), []).append(kt)
     out = [Moment("kill", kt, meta=kn([kt])) for kt in loose]
-    for (game, number), ts in by_round.items():
+    for (_clip, game, number), ts in by_round.items():
         meta = {"game": game, "round": number}
         if len(ts) == 1:
             out.append(Moment("kill", ts[0], meta={**meta, **kn(ts)}))

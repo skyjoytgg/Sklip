@@ -621,3 +621,10 @@ h1 .update-check { margin-left: 12px; font-size: 13px; font-weight: 400; vertica
 .dc-best { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; }
 .ed-clips { margin-left: 12px; font-size: 12px; font-weight: 400; }
 .part-row { margin-bottom: 6px; }
+.dc-total { margin: 0 0 6px 4px; }
+.bad-txt { color: var(--bad); }
+.compil-copies { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Clips déposés : passages en double retirés, avertissement musique */
+.ed-overlaps { margin-top: 2px; color: var(--muted, #a9a9b3); cursor: help; }
+.dc-music { margin-top: 6px; }

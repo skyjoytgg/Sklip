@@ -320,7 +320,8 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
     from .ceremony import apply_ceremonies, ceremony_moments
     clutches = apply_ceremonies(find_clutches(hud, rounds, kill_times, is_alive), ceremonies, rounds, hud, is_alive,
                                 player)
-    moments = ceremony_moments(group_kills(kill_times, rounds, knives) + clutches, ceremonies, rounds, hud, is_alive,
+    moments = ceremony_moments(group_kills(kill_times, rounds, knives, getattr(scan, "cuts", None)) + clutches,
+                               ceremonies, rounds, hud, is_alive,
                                player)
     for m in extra_moments or []:     # Twitch (raids, chat, clips, peak) et marqueurs, déjà en temps de la vidéo
         if m.get("type") in BASE_SCORES and 0 <= float(m["t"]) <= duration:
@@ -477,6 +478,8 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
     if compil:                                # clips déposés : d'où vient chaque morceau, et le choix « meilleur passage »
         session["parts"] = compil["parts"]
         session["compil_best"] = bool(compil.get("best", True))
+        if compil.get("overlaps"):            # passages en double retirés à l'assemblage (affichés dans l'éditeur)
+            session["compil_overlaps"] = compil["overlaps"]
     with open(os.path.join(folder, "session.json"), "w", encoding="utf-8") as f:
         json.dump(session, f, ensure_ascii=False, indent=1)
     with open(os.path.join(folder, "stats.json"), "w", encoding="utf-8") as f:

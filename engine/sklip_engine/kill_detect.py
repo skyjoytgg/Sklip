@@ -297,10 +297,13 @@ def find_kills(scan: Scan, banner_on: float = BANNER_ON, peak_min: float = BANNE
     return events
 
 
-def _retriggers(b: np.ndarray) -> list[int]:
+def _retriggers(b: np.ndarray, rise: int | None = None) -> list[int]:
     """Indices où un nouvel emblème commence à l'intérieur d'une même apparition.
 
     Vérifié sur la VOD du 01/11 avec le fil des kills (25:30, 2:10:37, 2:22:08 ×3, 3:44:18).
+    `rise` (relecture fine) : un nouvel emblème remonte d'un coup (en `rise` images au plus après le creux). L'emblème
+    qui apparaît fait un flash puis remonte lentement (~0,3 s) : ce n'est pas un 2e kill (Sky 08/12, un « ace » de 5
+    kills au lieu d'un multi-kill de 4 sur un clip Medal).
     """
     out, ref, k = [], float(b[0]), 1
     while k < len(b) - 1:
@@ -308,6 +311,9 @@ def _retriggers(b: np.ndarray) -> list[int]:
             r = k + 1
             while r < len(b) and b[r] < 0.8 * ref:     # le nouveau kill commence quand le score remonte
                 r += 1
+            if rise is not None and r - (k + int(np.argmin(b[k:r]))) > rise:
+                k = r                                    # remontée lente : le même emblème qui s'affiche
+                continue
             out.append(r)
             ref, k = float(b[r]), r + 1
             continue
@@ -343,7 +349,8 @@ def fine_kill_spans(arr: np.ndarray, fine_fps: float, banner_on: float = BANNER_
     runs = [(i, j) for i, j in _segments(arr >= banner_on) if (j - i) / fine_fps >= 0.5]
     if not runs:
         return []
-    starts = [i + k for i, j in runs for k in [0] + _retriggers(arr[i:j])]
+    rise = max(1, int(round(0.2 * fine_fps)))      # un 2e emblème remonte en 0,2 s au plus
+    starts = [i + k for i, j in runs for k in [0] + _retriggers(arr[i:j], rise)]
     ends = starts[1:] + [runs[-1][1]]
     return list(zip(starts, ends))
 

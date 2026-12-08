@@ -1,5 +1,6 @@
 """Montage à partir de clips déposés (Medal ou autres) — Sky 07/12."""
 import json
+import os
 import subprocess
 
 import numpy as np
@@ -104,3 +105,74 @@ def test_clips_au_meme_format_colles_sans_reencoder(tmp_path):
     assert not same_format([clip_info(a), clip_info(c)])           # tailles différentes : réencodé
     assert assemble([a, c], str(tmp_path / "w" / "mix.mp4"))["method"] == "encode"
     assert not same_format([{**clip_info(a), "audio": False}])     # sans son : réencodé (silence ajouté)
+
+
+def test_pas_de_faux_ace_a_cheval_sur_deux_clips():
+    """Sky 08/12 : deux clips de parties différentes au même score (9-8) → 2 + 3 kills comptés comme un ace."""
+    from sklip_engine.rounds import Round, group_kills
+    rounds = [Round(game=0, number=18, start=0, end=60)]          # même score lu dans les deux clips
+    kills = [10, 14, 35, 40, 44]
+    live = group_kills(kills, rounds)
+    assert [m.type for m in live] == ["ace"]                      # dans un live, c'est bien le même round
+    clips = group_kills(kills, rounds, cuts=[30.0])
+    assert [(m.type, m.meta.get("count")) for m in clips] == [("multikill", 2), ("multikill", 3)]
+
+
+def _clip_with_sound(tmp_path, name, wav, start, dur):
+    """Clip vidéo dont le son est le passage [start, start+dur] d'un même enregistrement (comme Medal)."""
+    out = str(tmp_path / f"{name}.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=s=640x360:d={dur}:r=30",
+                    "-ss", str(start), "-t", str(dur), "-i", wav, "-c:v", "libx264", "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", out], check=True)
+    return out
+
+
+@pytest.fixture
+def partie(tmp_path):
+    """40 s de « son de partie » : bruit dont le volume change sans arrêt (tirs, pas, voix…)."""
+    import wave
+    rng = np.random.default_rng(7)
+    rate = 48000
+    env = np.repeat(10 ** (rng.uniform(-40, 0, 40 * 20) / 20), rate // 20)
+    x = (rng.standard_normal(len(env)) * env * 0.5 * 32767).astype(np.int16)
+    path = str(tmp_path / "partie.wav")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(x.tobytes())
+    return path
+
+
+def test_clips_qui_se_chevauchent(tmp_path, partie):
+    """Sky 08/12 : deux clips Medal pris l'un après l'autre contiennent le même passage → gardé une seule fois."""
+    from sklip_engine.compil import remove_overlaps
+    a = _clip_with_sound(tmp_path, "clip 1", partie, 0, 20)
+    b = _clip_with_sound(tmp_path, "clip 2", partie, 12, 20)      # ses 8 premières secondes sont dans clip 1
+    c = _clip_with_sound(tmp_path, "clip 3", partie, 4, 10)       # tout entier dans clip 1
+    items = [{"path": p, **clip_info(p)} for p in (a, b, c)]
+    kept, notes = remove_overlaps(items)
+    assert [os.path.basename(k["path"]) for k in kept] == ["clip 1.mp4", "clip 2.mp4"]
+    assert kept[1]["trim"] == pytest.approx(8, abs=0.1)
+    assert [(n["name"], n["kind"]) for n in notes] == [("clip 2", "cut"), ("clip 3", "dup")]
+    r = assemble([a, b, c], str(tmp_path / "w" / "sans-double.mp4"))
+    assert r["method"] == "encode"
+    assert [p["name"] for p in r["parts"]] == ["clip 1", "clip 2"]
+    assert r["parts"][1]["end"] - r["parts"][1]["start"] == pytest.approx(12, abs=0.1)
+    assert clip_info(r["video"])["duration"] == pytest.approx(32, abs=0.2)
+
+
+def test_clips_differents_pas_touches(tmp_path, partie):
+    from sklip_engine.compil import remove_overlaps
+    a = _clip_with_sound(tmp_path, "a", partie, 0, 15)
+    b = _clip_with_sound(tmp_path, "b", partie, 20, 15)
+    kept, notes = remove_overlaps([{"path": p, **clip_info(p)} for p in (a, b)])
+    assert len(kept) == 2 and not notes and all(k["trim"] == 0 for k in kept)
+
+
+def test_clip_plus_long_qui_contient_le_precedent(tmp_path, partie):
+    """Le 2e clip (plus long) contient tout le 1er : on garde le long. Sauf la vidéo d'un montage existant."""
+    from sklip_engine.compil import remove_overlaps
+    a = _clip_with_sound(tmp_path, "court", partie, 10, 10)
+    b = _clip_with_sound(tmp_path, "long", partie, 5, 30)
+    kept, notes = remove_overlaps([{"path": p, **clip_info(p)} for p in (a, b)])
+    assert [os.path.basename(k["path"]) for k in kept] == ["long.mp4"] and notes[0]["of"] == "long"
+    kept, _ = remove_overlaps([{"path": p, **clip_info(p)} for p in (a, b)], keep_first=True)
+    assert len(kept) == 2

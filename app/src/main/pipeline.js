@@ -73,7 +73,8 @@ function editorSession(session, theme, { cam, tracks } = {}) {
   const picked = session.parts && !session.cam_detected ? { cam: null, source: 'none' } : pickCam(cam, session.cam_detected);
   return {
     stream: { title: session.title, duration: session.duration, video: session.video, folder: session.folder },
-    parts: session.parts || null,          // clips déposés : où chaque clip se trouve dans la vidéo de travail
+    parts: session.parts || null,
+    overlaps: session.compil_overlaps || null,   // passages en double retirés à l'assemblage (clips qui se chevauchent)          // clips déposés : où chaque clip se trouve dans la vidéo de travail
     theme: th, themes: session.themes, target: (session.targets || {})[th] || session.target,
     moments: session.moments, clips: session.clips[th] || [],
     cam: picked.cam, camSource: picked.source, camDetected: session.cam_detected || null,

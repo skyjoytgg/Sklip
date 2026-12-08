@@ -1289,3 +1289,30 @@ et une case à cocher choisit « meilleur passage de chaque clip » ou « clips 
   **collés sans réencoder** (0,9 s au lieu de ~20 s pour 2 clips, `same_format` + concat en copie, vérifié par la durée,
   sinon réencodage) ; miniatures en cache par empreinte du fichier ; éditeur ouvert tout seul seulement si tu n'es pas
   déjà en train de monter ; annulation : vidéo de travail et assemblage commencé supprimés.
+
+### 08/12/2026 — Améliorations proposées après la v0.1.28 (Sky : « tout »)
+1. **Pas de faux ace à cheval sur deux clips** : deux clips de parties différentes au même score (ex. 9-8) étaient vus
+   comme le même round → 2 + 3 kills = « ace ». `group_kills` regroupe maintenant par (clip, partie, round).
+2. **Pas de faux double kill sur les clips compressés** : le flash d'intro du bandeau (emblème) remontait lentement et
+   comptait comme un 2e kill. En lecture fine, un 2e kill doit remonter en moins de 0,2 s (`_retriggers(rise)`).
+   Vérifié sur le vrai live du 06/12 : 113 kills avant / 113 après, le vrai double kill de 82:44 compte toujours 2.
+3. **Ajouter des clips à un montage déjà fait** : dans l'éditeur d'un montage « Mes clips », la fenêtre propose
+   « Ajouter à « titre » » (ou « Nouveau montage »). Nouvelle vidéo de travail = l'ancienne + les nouveaux clips
+   (collée sans réencoder quand c'est possible), analyse refaite, et les nouveaux morceaux arrivent **à la fin** du
+   montage : les retouches restent (`editor-model.appendParts`). Testé : retouche gardée, 4e clip ajouté, assemblage 1,1 s.
+4. **Durée de chaque clip** dans la fenêtre (+ total, et « illisible : sera laissé de côté » pour un fichier cassé).
+5. **Une seule barre de progression** pour « assembler + analyser » (assemblage = 0–10 %, analyse = 10–100 %).
+6. **Réglages → Stockage** : place prise par les vidéos de travail des clips déposés, avec « Libérer » pour celles dont
+   le montage est déjà exporté ou qui ne servent plus (jamais celle en cours d'analyse, jamais tes clips d'origine).
+
+### 08/12/2026 — Clips qui se chevauchent, musique dans les clips (Sky : « 2 et 3, puis publie »)
+- **Passages en double** (`compil.remove_overlaps`) : Medal enregistre « les N dernières secondes », donc deux clips
+  pris de suite contiennent souvent le même passage. Sklip compare le volume du son toutes les 10 ms : début d'un clip
+  retrouvé dans un clip d'avant → début coupé ; clip tout entier dans un autre → laissé de côté (on garde le plus long).
+  Vérifié sur le live du 06/12 : 0 faux doublon sur 400 paires de passages différents, 100/100 chevauchements retrouvés
+  au centième près ; raccord parfait dans la vidéo de travail (4129 → 4130 → 4200 s du live). L'éditeur affiche
+  « ✂️ N clips en double… » (détail au survol). Ajout de clips : la vidéo du montage existant n'est jamais coupée.
+- **Musique** : détecteur automatique essayé (notes tenues, tempo régulier, partie tonale du spectre) puis **abandonné** :
+  une lofi sous le son du jeu ne se distingue pas des sons de Valorant (seule la musique du menu ressort). Un vrai
+  détecteur demanderait un petit modèle d'IA de reconnaissance de sons (à télécharger, à valider avec Sky). À la place :
+  un avertissement clair dans la fenêtre des clips (son déjà mélangé → mettre la musique en pause ou régler Medal).

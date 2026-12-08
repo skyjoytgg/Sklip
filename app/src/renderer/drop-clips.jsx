@@ -54,13 +54,14 @@ function Thumb({ file }) {
 }
 
 const fmtDate = (ms) => new Date(ms).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 const fmtSize = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} Go` : `${Math.max(1, Math.round(b / 1e6))} Mo`);
 
 /**
  * La fenêtre : liste des clips (ordre modifiable), « meilleur passage » ou clips entiers, puis « Faire le montage ».
  * `incoming` : chemins glissés ou choisis à ajouter ; `onStart(files, best)` lance l'assemblage et l'analyse.
  */
-export function DropClips({ incoming, onClose, onStart }) {
+export function DropClips({ incoming, onClose, onStart, appendTo = null }) {
   const [clips, setClips] = useState([]);
   const [reordered, setReordered] = useState(false);
   const [best, setBest] = useState(true);
@@ -83,9 +84,10 @@ export function DropClips({ incoming, onClose, onStart }) {
   return (
     <div className="modal-back" onPointerDown={onClose}>
       <div className="modal drop-clips" onPointerDown={(e) => e.stopPropagation()}>
-        <h2>🎬 Faire un montage avec mes clips</h2>
+        <h2>🎬 {appendTo ? 'Ajouter des clips' : 'Faire un montage avec mes clips'}</h2>
         <p className="note">Tes clips Medal, ShadowPlay, OBS… Sklip les met bout à bout, repère les kills et les rires, puis
-          ouvre le montage dans l'éditeur (un morceau par clip). Tes fichiers ne sont ni déplacés ni modifiés.</p>
+          ouvre le montage dans l'éditeur (un morceau par clip). Tes fichiers ne sont ni déplacés ni modifiés.
+          Deux clips qui contiennent le même passage ? Il n'est gardé qu'une fois.</p>
         <div className="dc-zone">
           <div>📥 <b>Glisse tes clips ici</b> (plusieurs d'un coup), ou</div>
           <button className="btn ghost sm" onClick={choose}>Choisir des clips…</button>
@@ -98,22 +100,33 @@ export function DropClips({ incoming, onClose, onStart }) {
                 <Thumb file={c.path} />
                 <div className="dc-name">
                   <div title={c.path}>{c.name}</div>
-                  <div className="note">{fmtDate(c.mtime)} · {fmtSize(c.size)}</div>
+                  <div className="note">{c.duration ? `${fmtDur(c.duration)} · ` : ''}{fmtDate(c.mtime)} · {fmtSize(c.size)}
+                    {c.ok === false && <span className="bad-txt"> · illisible : sera laissé de côté</span>}</div>
                 </div>
                 <button className="btn ghost sm" title="Monter plus tôt" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
                 <button className="btn ghost sm" title="Descendre" disabled={i === clips.length - 1} onClick={() => move(i, 1)}>↓</button>
                 <button className="btn ghost sm" title="Retirer ce clip" onClick={() => remove(i)}>✕</button>
               </li>))}
           </ol>)}
+        {clips.some((c) => c.duration) && (
+          <div className="note dc-total">Total : <b>{fmtDur(clips.reduce((n, c) => n + (c.ok === false ? 0 : c.duration || 0), 0))}</b> de clips
+            {best ? ' — le montage sera plus court (le meilleur passage de chacun)' : ' — le montage les garde en entier'}</div>)}
         <label className="check dc-best">
           <input type="checkbox" checked={best} onChange={(e) => setBest(e.target.checked)} />
           <span>Garder seulement le meilleur passage de chaque clip (kill, ace, rire…)
             <span className="note"> — décoché : les clips entiers. Tu pourras ajuster chaque morceau dans l'éditeur.</span></span>
         </label>
+        <p className="note dc-music">🎵 Le son d'un clip Medal est déjà mélangé : si une musique passait (Spotify…), elle sera dans
+          le montage et Sklip ne peut pas la couper. Pour TikTok / YouTube (droits d'auteur), mets ta musique en pause quand
+          tu joues, ou règle Medal pour n'enregistrer que le son du jeu.</p>
         <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={onClose}>Annuler</button>
-          <button className="btn" disabled={!clips.length} onClick={() => onStart(clips.map((c) => c.path), best)}>
-            Faire le montage{clips.length ? ` (${clips.length} clip${clips.length > 1 ? 's' : ''})` : ''}</button>
+          {appendTo && (
+            <button className="btn ghost" disabled={!clips.length} onClick={() => onStart(clips.map((c) => c.path), best, 'new')}
+              title="Un montage à part, avec seulement ces clips">Nouveau montage</button>)}
+          <button className="btn" disabled={!clips.length} onClick={() => onStart(clips.map((c) => c.path), best, appendTo ? 'append' : 'new')}
+            title={appendTo ? `Ajoutés à la fin de « ${appendTo.title} », tes retouches restent` : ''}>
+            {appendTo ? `Ajouter à « ${appendTo.title} »` : 'Faire le montage'}{clips.length ? ` (${clips.length} clip${clips.length > 1 ? 's' : ''})` : ''}</button>
         </div>
       </div>
     </div>);

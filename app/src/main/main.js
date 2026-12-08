@@ -204,7 +204,7 @@ async function listMusic() {
 // Petites commandes (éditeur, miniatures…) : moteur qui reste ouvert, réponse sans ~1 s de démarrage (29/11).
 // Les grosses (analyse, export, capture…) gardent leur propre processus : pause, priorité basse, journal.
 const LIGHT_COMMANDS = new Set(['thumb', 'thumbnail', 'focus', 'transcribe', 'game-chat', 'music-scan', 'select',
-  'themes', 'version', 'encoder', 'bpm', 'sfx']);
+  'themes', 'version', 'encoder', 'bpm', 'sfx', 'clip-info']);
 let engineWorker = null;
 const lightEngine = () => engineWorker || (engineWorker = createWorker(engineLocation(), { log: (m) => log.warn(m) }));
 
@@ -224,7 +224,12 @@ async function engine(command, params = {}) {
         if (command === 'analyze' && analysisRunning) { analysisRunning.folder = p.path; pending.update({ folder: p.path }); }
         return;
       }
-      if ((command === 'analyze' || command === 'assemble') && analysisRunning) Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
+      if ((command === 'analyze' || command === 'assemble') && analysisRunning) {
+        // Clips déposés : assemblage puis analyse sur UNE barre (assemblage 0-10 %, analyse 10-100 %, Sky 08/12).
+        const [lo, hi] = analysisRunning.span || [0, 1];
+        p = { ...p, fraction: lo + (Number(p.fraction) || 0) * (hi - lo) };
+        Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
+      }
       // Chaque nouvelle étape de l'analyse dans le journal (rapport du 30/11 : une analyse jamais finie chez un pote,
       // sans savoir à quelle étape elle bloquait).
       const stage = String(p.message || '').replace(/\s*[\d.,]+\s*%.*$/, '').replace(/\s*\(.*\)$/, '').slice(0, 80);
@@ -279,7 +284,8 @@ async function runAnalysisNow(video, rec = {}) {
   const extras = pipeline.twitchExtras(tw, rec.start);
   const extraMoments = [...extras.moments, ...pipeline.markerMoments(rec.markers || [], rec.start)];
   const title = rec.title || pipeline.streamTitle(extras.title, rec.start ? new Date(rec.start) : new Date());
-  analysisRunning = { video, title, startedAt: Date.now(), fraction: 0, folder: rec.folder || null };
+  analysisRunning = { video, title, startedAt: rec.startedAt || Date.now(), fraction: rec.span ? rec.span[0] : 0,
+    span: rec.span || null, folder: rec.folder || null };
   pending.write({ kind: 'video', video, rec, title, folder: rec.folder || null, at: Date.now() });
   pushAnalysisState();
   const t0 = Date.now();
@@ -361,7 +367,8 @@ function runCompil(files, best = true) {
   const title = compilLib.compilTitle();
   return analysisQueue.add(title, async () => {
     if (quitting) throw new Error('Sklip se ferme');
-    analysisRunning = { video: list[0], title, startedAt: Date.now(), fraction: 0, folder: null, message: `Assemblage de ${list.length} clip(s)` };
+    const startedAt = Date.now();
+    analysisRunning = { video: list[0], title, startedAt, fraction: 0, folder: null, message: `Assemblage de ${list.length} clip(s)`, span: [0, 0.1] };
     pushAnalysisState();
     let a;
     const out = compilLib.workVideo(libraryRoot());
@@ -378,9 +385,58 @@ function runCompil(files, best = true) {
     if (a.skipped && a.skipped.length) log.warn(`Clips illisibles laissés de côté : ${a.skipped.map((f) => path.basename(f)).join(', ')}`);
     log.info(`Clips déposés : ${a.parts.length} assemblé(s) → ${a.video}`);
     try {
-      return await runAnalysisNow(a.video, { title, compil: { parts: a.parts, best: best !== false } });
+      return await runAnalysisNow(a.video, { title, startedAt, span: [0.1, 1], compil: { parts: a.parts, best: best !== false, overlaps: a.overlaps || [] } });
     } catch (e) {
       // Annulée : la vidéo de travail ne sert plus (échec : gardée, « Relancer l'analyse » en a besoin).
+      if (/annulée/.test(String(e && e.message))) { try { fs.rmSync(a.video, { force: true }); } catch { /* occupé */ } }
+      throw e;
+    }
+  });
+}
+
+/**
+ * Ajouter des clips à un montage « Mes clips » déjà fait (Sky 08/12) : nouvelle vidéo de travail = l'ancienne + les
+ * nouveaux clips (les anciens morceaux gardent leurs temps), analyse refaite dans le même dossier, et l'éditeur
+ * ajoute les nouveaux morceaux à la fin du montage retouché (editor-model.appendParts).
+ */
+function runCompilAppend(folder, files, best = true) {
+  if (!inLibrary(folder)) throw new Error('Dossier hors de la bibliothèque Sklip');
+  const old = loadSession(folder);
+  if (!old || !old.parts) throw new Error("Ce montage n'est pas fait avec des clips déposés.");
+  if (!old.video || !fs.existsSync(old.video)) throw new Error('La vidéo de travail de ce montage est introuvable : fais un nouveau montage.');
+  const have = new Set(old.parts.map((p) => path.resolve(p.file || '').toLowerCase()));
+  const list = compilLib.inspect(files).map((c) => c.path).filter((f) => !have.has(path.resolve(f).toLowerCase()));
+  if (!list.length) throw new Error('Ces clips sont déjà dans le montage.');
+  return analysisQueue.add(old.title, async () => {
+    if (quitting) throw new Error('Sklip se ferme');
+    const startedAt = Date.now();
+    analysisRunning = { video: list[0], title: old.title, startedAt, fraction: 0, folder, message: `Ajout de ${list.length} clip(s)`, span: [0, 0.1] };
+    pushAnalysisState();
+    const out = compilLib.workVideo(libraryRoot());
+    let a;
+    try {
+      a = await engine('assemble', { files: [old.video, ...list], out, keep_first: true });
+    } catch (e) {
+      const stopped = cancelling;
+      cancelling = false;
+      analysisRunning = null;
+      pushAnalysisState();
+      try { fs.rmSync(`${out}.part.mp4`, { force: true }); } catch { /* occupé */ }
+      throw stopped ? new Error('Analyse annulée') : e;
+    }
+    // 1er morceau = l'ancienne vidéo (ses clips gardent leurs noms et leurs temps), puis les nouveaux clips.
+    const parts = [...old.parts, ...a.parts.slice(1)];
+    try { fs.rmSync(path.join(folder, '.sklip'), { recursive: true, force: true }); } catch (e) { log.warn('Cache du montage :', e); }
+    try {
+      const r = await runAnalysisNow(a.video, { title: old.title, folder, startedAt, span: [0.1, 1],
+        compil: { parts, best: old.compil_best !== undefined ? old.compil_best : best !== false,
+          overlaps: [...(old.compil_overlaps || []), ...(a.overlaps || [])] } });
+      // L'ancienne vidéo de travail ne sert plus (seulement si c'est bien une copie de Sklip).
+      if (path.dirname(path.resolve(old.video)).toLowerCase() === path.dirname(path.resolve(out)).toLowerCase()) {
+        try { fs.rmSync(old.video, { force: true }); } catch { /* occupée : reste */ }
+      }
+      return r;
+    } catch (e) {
       if (/annulée/.test(String(e && e.message))) { try { fs.rmSync(a.video, { force: true }); } catch { /* occupé */ } }
       throw e;
     }
@@ -1034,7 +1090,7 @@ app.whenReady().then(() => {
     pushAnalysisState();
     if (!p) return null;
     if (p.kind === 'again' && p.folder) return reanalyze(p.folder);
-    if (p.video && fs.existsSync(p.video)) return runAnalysis(p.video, { ...(p.rec || {}), folder: p.folder || undefined });
+    if (p.video && fs.existsSync(p.video)) return runAnalysis(p.video, { ...(p.rec || {}), folder: p.folder || undefined, startedAt: undefined, span: undefined });
     throw new Error('La vidéo de cette analyse est introuvable (déplacée ou supprimée ?).');
   });
   ipcMain.handle('analysis:dropInterrupted', () => {
@@ -1121,8 +1177,22 @@ app.whenReady().then(() => {
     return es;
   }
   // Clips déposés : infos des fichiers (glissés ou choisis), aperçu, et lancement du montage.
-  ipcMain.handle('compil:inspect', (_e, files) => compilLib.inspect(Array.isArray(files) ? files : []));
+  ipcMain.handle('compil:inspect', async (_e, files) => {
+    const list = compilLib.inspect(Array.isArray(files) ? files : []);
+    // Durée de chaque clip (et ceux qui ne se lisent pas) : lue par le moteur, sans bloquer si elle échoue.
+    const infos = list.length ? await engine('clip-info', { files: list.map((c) => c.path) }).catch(() => null) : null;
+    return list.map((c, i) => (infos && infos[i] ? { ...c, duration: infos[i].duration, ok: infos[i].ok } : c));
+  });
   ipcMain.handle('compil:start', (_e, files, best) => runCompil(Array.isArray(files) ? files : [], best));
+  // Réglages → Stockage : place prise par les copies de clips déposés, et ménage (jamais les clips d'origine).
+  const compilCopies = () => compilLib.copies(streamsDirs(), libraryRoots().map((r) => path.join(r, 'Clips déposés')));
+  ipcMain.handle('compil:copies', () => compilCopies());
+  ipcMain.handle('compil:cleanup', () => {
+    const r = compilLib.cleanup(compilCopies(), [analysisRunning && analysisRunning.video]);
+    log.info(`Copies de clips déposés supprimées : ${r.count} (${Math.round(r.freed / 1e6)} Mo)`);
+    return { ...r, ...compilCopies() };
+  });
+  ipcMain.handle('compil:append', (_e, folder, files, best) => runCompilAppend(folder, Array.isArray(files) ? files : [], best));
   ipcMain.handle('compil:thumb', async (_e, file) => {
     if (!compilLib.isVideo(file) || !fs.existsSync(file)) return null;
     const st = fs.statSync(file);       // même fichier modifié : nouvelle miniature

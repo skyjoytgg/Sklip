@@ -7,7 +7,7 @@ const path = require('node:path');
 const C = require('../src/main/compil');
 const M = require('../src/renderer/editor-model');
 const pipeline = require('../src/main/pipeline');
-const { mergeClips } = require('../src/renderer/compil-model');
+const { mergeClips, overlapNote } = require('../src/renderer/compil-model');
 
 test('fichiers déposés : seulement les vidéos qui existent, sans doublon', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sklip-compil-'));
@@ -78,7 +78,63 @@ test('éditeur : les clips déposés gardent leur place, sans la webcam des rég
   const es = pipeline.editorSession(s, 'compil', { cam });
   assert.strictEqual(es.cam, null);
   assert.deepStrictEqual(es.parts, parts);
+  assert.strictEqual(es.overlaps, null);
+  const ov = [{ name: 'b', kind: 'dup', seconds: 9, of: 'a' }];
+  assert.deepStrictEqual(pipeline.editorSession({ ...s, compil_overlaps: ov }, 'compil', { cam }).overlaps, ov);
   const found = pipeline.editorSession({ ...s, cam_detected: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } }, 'compil', { cam });
   assert.deepStrictEqual(found.cam, { x: 0.1, y: 0.1, w: 0.2, h: 0.2 });    // webcam vue dans les clips : gardée
   assert.notStrictEqual(pipeline.editorSession({ ...s, parts: undefined }, 'compil', { cam }).cam, null);   // live : comme avant
+});
+
+test('clips ajoutés à un montage retouché : à la fin, les retouches restent', () => {
+  const saved = { ...M.createProject({ clips: [{ id: 'mine', start: 3, end: 20 }], streamDuration: 47 }), parts };
+  const more = [...parts, { name: 'd', start: 47, end: 77, file: 'd.mp4' }];
+  const clips = [{ start: 3, end: 25 }, { start: 50, end: 70 }];          // proposés par Sklip après la nouvelle analyse
+  const k = { type: 'kill', t: 60 };
+  const p = M.appendParts(saved, more, clips, [k, { type: 'kill', t: 10 }], 77);
+  assert.deepStrictEqual(p.clips.map((c) => [c.id === 'mine' ? 'mine' : 'new', c.start, c.end]), [['mine', 3, 20], ['new', 50, 70]]);
+  assert.deepStrictEqual(p.clips[1].moments, [k]);
+  assert.strictEqual(p.streamDuration, 77);
+  assert.deepStrictEqual(p.parts[3], { name: 'd', start: 47, end: 77 });
+  assert.strictEqual(M.appendParts(p, more, clips), p);                    // rien de nouveau : inchangé
+});
+
+test('copies de clips déposés : place prise, ménage des montages exportés et des copies orphelines', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sklip-copies-'));
+  const work = path.join(root, 'Clips déposés');
+  const streams = path.join(root, 'Streams');
+  fs.mkdirSync(work, { recursive: true });
+  const mk = (name, exported) => {
+    const video = path.join(work, `${name}.mp4`);
+    fs.writeFileSync(video, Buffer.alloc(1000));
+    const folder = path.join(streams, name);
+    fs.mkdirSync(path.join(folder, 'montages'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'session.json'), JSON.stringify({ title: name, video, parts: [{ start: 0, end: 1 }] }));
+    if (exported) fs.writeFileSync(path.join(folder, 'montages', 'x.mp4'), 'x');
+    return video;
+  };
+  const a = mk('exporte', true);
+  const b = mk('en-cours', false);
+  const orphan = path.join(work, 'vieille.mp4');
+  fs.writeFileSync(orphan, Buffer.alloc(500));
+  fs.mkdirSync(path.join(streams, 'un-live'));
+  fs.writeFileSync(path.join(streams, 'un-live', 'session.json'), JSON.stringify({ title: 'live', video: 'C:/obs.mkv' }));   // un vrai live : jamais compté
+  const c = C.copies([streams], [work]);
+  assert.strictEqual(c.total, 2500);
+  assert.deepStrictEqual(c.items.map((x) => [path.basename(x.video), !!x.exported, !!x.orphan]).sort(),
+    [['en-cours.mp4', false, false], ['exporte.mp4', true, false], ['vieille.mp4', false, true]]);
+  const r = C.cleanup(c, [orphan]);                                         // celle en cours d'analyse : gardée
+  assert.deepStrictEqual(r, { freed: 1000, count: 1 });
+  assert.ok(!fs.existsSync(a) && fs.existsSync(b) && fs.existsSync(orphan));
+});
+
+test('passages en double retirés : phrase pour l’éditeur', () => {
+  assert.equal(overlapNote([]), null);
+  assert.equal(overlapNote(null), null);
+  const n = overlapNote([{ name: 'clip 2', kind: 'cut', seconds: 8.04, of: 'clip 1' },
+    { name: 'clip 3', kind: 'dup', seconds: 10, of: 'clip 1' }]);
+  assert.match(n.short, /2 clips/);
+  assert.match(n.details, /« clip 2 » : ses 8 s du début étaient déjà dans « clip 1 »/);
+  assert.match(n.details, /« clip 3 » laissé de côté/);
+  assert.match(overlapNote([{ name: 'b', kind: 'cut', seconds: 2.5, of: 'a' }]).details, /2,5 s/);
 });

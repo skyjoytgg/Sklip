@@ -165,3 +165,15 @@ def test_carte_graphique_sinon_processeur(monkeypatch):
     K._scan_segment("v", 1920, 1080, 0, 10, 4.0, gpu=True)
     K._scan_segment("v", 1920, 1080, 0, 10, 4.0)          # pendant le live : jamais la carte
     assert calls == [True, False]
+
+
+def test_emblème_qui_s_affiche_n_est_pas_un_deuxieme_kill():
+    """Sky 08/12 : l'emblème fait un flash puis remonte lentement → lu comme 2 kills (faux ace sur un clip Medal).
+    Relu à 10 images/s sur ce clip ; le vrai double kill de 82:44 (test du dessus) reste séparé."""
+    import numpy as np
+    from sklip_engine.kill_detect import fine_kill_spans
+    flash = np.array([2, 2, 2, 3, 32, 113, 33, 41, 80, 113, 136, 137, 138, 137, 142, 141, 139, 139, 140, 146, 141, 140,
+                      132, 122, 4, 4], np.float32)
+    assert len(fine_kill_spans(flash, 10.0)) == 1
+    double = np.array([5, 20, 42, 60, 23, 67, 86, 80, 78, 75, 70, 66, 60, 55, 50, 40, 30, 10, 5], np.float32)
+    assert len(fine_kill_spans(double, 10.0)) == 2
