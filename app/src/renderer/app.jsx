@@ -130,7 +130,7 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage, o
     try {
       const r = await api.analyzeVideo(video);
       openSession(r.folder);
-    } catch (e) { if (!/annulée/.test(String(e.message || e))) setError(String(e.message || e)); }
+    } catch (e) { if (!/annulée|relancée/.test(String(e.message || e))) setError(String(e.message || e)); }
     setJob(null);
   };
   // « Annuler » : ce qui a été lu est perdu (le dossier commencé est retiré), l'enregistrement OBS ne bouge pas.
@@ -143,7 +143,7 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage, o
     try {
       const r = await api.analysisResume();
       if (r && r.folder) openSession(r.folder);
-    } catch (e) { if (!/annulée/.test(String(e.message || e))) setError(String(e.message || e)); }
+    } catch (e) { if (!/annulée|relancée/.test(String(e.message || e))) setError(String(e.message || e)); }
   };
   const drop = async () => {
     if (!window.confirm("Abandonner cette analyse ? Ce qui est déjà lu sera perdu (ta vidéo, elle, ne bouge pas).")) return;
@@ -209,6 +209,15 @@ function Accueil({ settings, setSettings, obs, analysis, openSession, setPage, o
             <div className="note"><b>{percent(job || analysis)}</b>{remaining({ running: true, ...(job || analysis) }) ? ` · ${remaining({ running: true, ...(job || analysis) })}` : ''}</div>
           </div>
           <div className={'bar' + (analysis.paused ? ' paused' : '')}><div style={{ width: `${Math.round(((job && job.fraction) || analysis.fraction || 0) * 100)}%` }} /></div>
+          {analysis.stalled && (
+            <div className="bad stalled" style={{ marginTop: 8 }}>⚠️ L'analyse n'avance plus depuis 20 minutes : elle est peut-être bloquée.
+              <div className="row" style={{ marginTop: 8 }}>
+                {!(analysis.span && analysis.span[1] < 1) && (
+                  <button className="btn sm" onClick={() => api.analysisRestart()}
+                    title="Arrête le moteur et reprend l'analyse là où elle en était">Arrêter et relancer</button>)}
+                <button className="btn ghost sm" onClick={cancel}>Annuler</button>
+                <BugReportButton defaultNote="L'analyse n'avançait plus (bloquée)." />
+              </div></div>)}
           {analysis.paused
             ? <div className="note">⏸ En pause pendant ton enregistrement, pour garder le PC pour ton jeu et OBS. Elle reprend toute seule quand tu arrêtes l'enregistrement.</div>
             : <div className="note">Tu peux continuer à utiliser ton PC : Sklip tourne en priorité basse.</div>}
@@ -481,7 +490,7 @@ function App() {
       // Prêt : ouvert dans l'éditeur, sauf si tu es en train de monter autre chose (la bannière « prêts » le propose).
       if (r && r.folder && pageRef.current !== 'montage') await openSession(r.folder, 'compil');
     } catch (e) {
-      if (!/annulée/.test(String(e.message || e))) window.alert(`Le montage avec tes clips a échoué : ${e.message || e}`);
+      if (!/annulée|relancée/.test(String(e.message || e))) window.alert(`Le montage avec tes clips a échoué : ${e.message || e}`);
     }
   };
   const openSession = async (folder, theme) => {

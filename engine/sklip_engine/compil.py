@@ -214,6 +214,44 @@ def assemble_cmd(items: list[dict], out: str, encoder: str) -> list[str]:
     return cmd
 
 
+from .ffrun import STALL_SECONDS, run_with_progress  # noqa: F401  (garde-fou FFmpeg)
+
+
+BATCH = 20              # clips réencodés ensemble au plus (voir _encode)
+
+
+def _encode(items: list[dict], tmp: str, encoder: str, total: float, report) -> tuple[bool, str]:
+    """Réencode les clips dans `tmp`, par paquets de BATCH (Sky 09/12) : au-delà de ~85 clips la commande FFmpeg
+    dépassait la longueur permise par Windows, et chaque clip ouvert en même temps coûte ~20 Mo de mémoire.
+    Chaque paquet donne un morceau ; les morceaux (mêmes réglages) sont ensuite collés sans réencoder."""
+    groups = [items[i:i + BATCH] for i in range(0, len(items), BATCH)]
+    msg = f"Assemblage de {len(items)} clip(s)"
+    if len(groups) == 1:
+        rc, err = run_with_progress(assemble_cmd(items, tmp, encoder), total,
+                                    lambda t: report(min(0.99, t / total), msg))
+        return rc == 0, err
+    chunks, before = [], 0.0
+    try:
+        for k, g in enumerate(groups):
+            chunk = f"{tmp}.lot{k}.mp4"
+            chunks.append(chunk)
+            rc, err = run_with_progress(assemble_cmd(g, chunk, encoder), total,
+                                        lambda t, b=before: report(min(0.98, (b + t) / total), msg))
+            if rc != 0:
+                return False, err
+            before += sum(it["duration"] for it in g)
+        lots = [{"path": c, "duration": sum(it["duration"] for it in g)} for c, g in zip(chunks, groups)]
+        if not _concat_copy(lots, tmp):
+            return False, "collage des morceaux impossible"
+        return True, ""
+    finally:
+        for c in chunks:
+            try:
+                os.remove(c)
+            except OSError:
+                pass
+
+
 def assemble(files: list[str], out: str, progress=None, keep_first: bool = False) -> dict:
     """Met les clips bout à bout dans `out`. Renvoie {video, parts: [{file, name, start, end}], skipped: [fichiers],
     overlaps: [notes de remove_overlaps]}. `parts` : où chaque clip déposé se trouve dans la vidéo de travail (s).
@@ -249,13 +287,8 @@ def assemble(files: list[str], out: str, progress=None, keep_first: bool = False
         return {"video": os.path.abspath(out), "parts": parts, "skipped": skipped, "method": "copy", "overlaps": overlaps}
     enc = detect_encoder()
     for attempt in (enc, "libx264") if enc != "libx264" else ("libx264",):
-        proc = subprocess.Popen(assemble_cmd(items, tmp, attempt), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", errors="replace")
-        for line in proc.stdout:
-            if line.startswith("out_time_us=") and line.strip()[12:].isdigit():
-                report(min(0.99, int(line.strip()[12:]) / 1e6 / total), f"Assemblage de {len(items)} clip(s)")
-        err = proc.stderr.read()
-        if proc.wait() == 0:
+        ok, err = _encode(items, tmp, attempt, total, report)
+        if ok:
             break
     else:
         raise RuntimeError(f"Assemblage des clips impossible : {err.strip()[-400:]}")

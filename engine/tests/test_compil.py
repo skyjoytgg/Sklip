@@ -176,3 +176,48 @@ def test_clip_plus_long_qui_contient_le_precedent(tmp_path, partie):
     assert [os.path.basename(k["path"]) for k in kept] == ["long.mp4"] and notes[0]["of"] == "long"
     kept, _ = remove_overlaps([{"path": p, **clip_info(p)} for p in (a, b)], keep_first=True)
     assert len(kept) == 2
+
+
+def test_clip_abime_ne_bloque_pas_l_assemblage():
+    """Sky 09/12 : analyse d'un pote bloquée à 5 % (« environ 44 h ») — un clip abîmé fait écrire des milliers de
+    lignes d'erreur à FFmpeg ; lues seulement à la fin, elles remplissaient le tuyau et FFmpeg attendait pour toujours."""
+    import sys
+    from sklip_engine.compil import run_with_progress
+    script = ("import sys\n"
+              "for i in range(20000): sys.stderr.write('[h264] Invalid NAL unit size\\n')\n"
+              "print('out_time_us=2000000', flush=True)\n")
+    seen = []
+    rc, err = run_with_progress([sys.executable, "-c", script], 2, seen.append, stall=20)
+    assert rc == 0 and seen == [2.0] and "Invalid NAL" in err
+
+
+def test_ffmpeg_qui_n_avance_plus_est_arrete():
+    import sys
+    import time
+    from sklip_engine.compil import run_with_progress
+    seen = []
+    t = time.monotonic()
+    rc, err = run_with_progress([sys.executable, "-c", "print('out_time_us=1000000', flush=True); import time; time.sleep(60)"],
+                                10, seen.append, stall=1.5)
+    assert rc != 0 and "n'avançait plus" in err and seen == [1.0]
+    assert time.monotonic() - t < 15
+
+
+def test_beaucoup_de_clips_assembles_par_paquets(tmp_path, monkeypatch):
+    """Sky 09/12 : au-delà de ~85 clips, la commande FFmpeg était trop longue pour Windows → paquets de BATCH clips."""
+    import sklip_engine.compil as C
+    monkeypatch.setattr(C, "BATCH", 2)
+    files = [_video(tmp_path / f"c{k}.mp4", "640x360", 1.5, 30) for k in range(5)]
+    r = assemble(files, str(tmp_path / "w" / "lots.mp4"))
+    assert r["method"] == "encode" and len(r["parts"]) == 5
+    assert clip_info(r["video"])["duration"] == pytest.approx(7.5, abs=0.2)
+    assert sorted(os.listdir(tmp_path / "w")) == ["lots.mp4"]          # morceaux intermédiaires enlevés
+
+
+def test_export_ffmpeg_avec_garde_fou(tmp_path):
+    """Exports (render.py) : même garde-fou que l'assemblage, et le résultat se lit comme subprocess.run."""
+    from sklip_engine.ffrun import run_guarded
+    ok = run_guarded(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:d=1", str(tmp_path / "a.mp4")])
+    assert ok.returncode == 0 and (tmp_path / "a.mp4").exists()
+    bad = run_guarded(["ffmpeg", "-v", "error", "-y", "-i", str(tmp_path / "absent.mp4"), str(tmp_path / "b.mp4")])
+    assert bad.returncode != 0 and "absent" in bad.stderr

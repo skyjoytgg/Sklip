@@ -48,6 +48,8 @@ let twitchLive = null;
 let obsTimes = { recordStartedAt: null, recordStoppedAt: null };
 let markers = [];          // appuis sur le raccourci marqueur pendant l'enregistrement : [{ at, source }]
 let analysisRunning = null;
+const stallWatch = require('./stall-watch');
+let restartWanted = false;     // « Arrêter et relancer » une analyse bloquée
 // Une analyse à la fois (les autres attendent) ; gelée pendant un enregistrement OBS (analysis-control.js).
 const analysisQueue = createQueue({ onChange: () => pushAnalysisState() });
 const analysisPause = createPauser({
@@ -229,6 +231,8 @@ async function engine(command, params = {}) {
         const [lo, hi] = analysisRunning.span || [0, 1];
         p = { ...p, fraction: lo + (Number(p.fraction) || 0) * (hi - lo) };
         Object.assign(analysisRunning, { fraction: p.fraction, message: p.message });
+        if (analysisRunning.stalled) { analysisRunning.stalled = false; pushAnalysisState(); }
+        stallWatch.progressed(analysisRunning);
       }
       // Chaque nouvelle étape de l'analyse dans le journal (rapport du 30/11 : une analyse jamais finie chez un pote,
       // sans savoir à quelle étape elle bloquait).
@@ -247,6 +251,17 @@ async function engine(command, params = {}) {
     log.error(`Moteur : ${command} a échoué :`, e);
     throw e;
   }
+}
+
+/** Reprend l'analyse interrompue (Sklip fermé, planté, échouée ou bloquée) là où elle en était. */
+function resumeInterrupted() {
+  const p = interrupted;
+  interrupted = null;
+  pushAnalysisState();
+  if (!p) return Promise.resolve(null);
+  if (p.kind === 'again' && p.folder) return reanalyze(p.folder);
+  if (p.video && fs.existsSync(p.video)) return runAnalysis(p.video, { ...(p.rec || {}), folder: p.folder || undefined, startedAt: undefined, span: undefined });
+  return Promise.reject(new Error('La vidéo de cette analyse est introuvable (déplacée ou supprimée ?).'));
 }
 
 const pendingDir = () => path.join(app.getPath('userData'), 'pending');
@@ -285,7 +300,7 @@ async function runAnalysisNow(video, rec = {}) {
   const extraMoments = [...extras.moments, ...pipeline.markerMoments(rec.markers || [], rec.start)];
   const title = rec.title || pipeline.streamTitle(extras.title, rec.start ? new Date(rec.start) : new Date());
   analysisRunning = { video, title, startedAt: rec.startedAt || Date.now(), fraction: rec.span ? rec.span[0] : 0,
-    span: rec.span || null, folder: rec.folder || null };
+    span: rec.span || null, phaseStartedAt: Date.now(), folder: rec.folder || null };
   pending.write({ kind: 'video', video, rec, title, folder: rec.folder || null, at: Date.now() });
   pushAnalysisState();
   const t0 = Date.now();
@@ -339,13 +354,21 @@ async function runAnalysisNow(video, rec = {}) {
       if (rec.start) jadd('analysis', 'Analyse annulée', {});
       throw new Error('Analyse annulée');
     }
-    if (rec.start && !quitting) jadd('analysis', "L'analyse a échoué", { detail: String((e && e.message) || e), level: 'error' });
+    const restart = restartWanted;
+    restartWanted = false;
+    if (rec.start && !quitting && !restart) jadd('analysis', "L'analyse a échoué", { detail: String((e && e.message) || e), level: 'error' });
     // Échec : l'analyse reste proposée (« Relancer »), avec tout ce qui venait du live (chat Twitch, marqueurs,
     // pistes audio) — avant, ces infos étaient oubliées et une nouvelle analyse repartait de la vidéo seule.
     if (!quitting) {
       keepPending = true;
       const p = pending.read();
       if (p) interrupted = { ...p, failed: String((e && e.message) || e).slice(0, 300), stoppedAt: steps.stoppedAt(p.folder) };
+      // Analyse bloquée arrêtée par « Arrêter et relancer » : elle repart toute seule de ce qui était déjà fait.
+      if (restart && p) {
+        log.warn('Analyse bloquée : relancée');
+        setTimeout(() => { resumeInterrupted().catch((err) => log.warn('Relance de l’analyse :', err)); }, 500);
+        throw new Error('Analyse relancée');
+      }
     }
     throw e;
   } finally {
@@ -368,7 +391,7 @@ function runCompil(files, best = true) {
   return analysisQueue.add(title, async () => {
     if (quitting) throw new Error('Sklip se ferme');
     const startedAt = Date.now();
-    analysisRunning = { video: list[0], title, startedAt, fraction: 0, folder: null, message: `Assemblage de ${list.length} clip(s)`, span: [0, 0.1] };
+    analysisRunning = { video: list[0], title, startedAt, phaseStartedAt: startedAt, fraction: 0, folder: null, message: `Assemblage de ${list.length} clip(s)`, span: [0, 0.1] };
     pushAnalysisState();
     let a;
     const out = compilLib.workVideo(libraryRoot());
@@ -410,7 +433,7 @@ function runCompilAppend(folder, files, best = true) {
   return analysisQueue.add(old.title, async () => {
     if (quitting) throw new Error('Sklip se ferme');
     const startedAt = Date.now();
-    analysisRunning = { video: list[0], title: old.title, startedAt, fraction: 0, folder, message: `Ajout de ${list.length} clip(s)`, span: [0, 0.1] };
+    analysisRunning = { video: list[0], title: old.title, startedAt, phaseStartedAt: startedAt, fraction: 0, folder, message: `Ajout de ${list.length} clip(s)`, span: [0, 0.1] };
     pushAnalysisState();
     const out = compilLib.workVideo(libraryRoot());
     let a;
@@ -527,6 +550,7 @@ function analysisState() {
   const p = analysisPause.state();
   const paused = p.paused ? Date.now() - p.pausedAt : 0;
   return { running: true, ...analysisRunning, startedAt: analysisRunning.startedAt + p.pausedTotal + paused,
+    phaseStartedAt: analysisRunning.phaseStartedAt ? analysisRunning.phaseStartedAt + paused : undefined,
     paused: p.paused, pauseWanted: analysisPause.wanted, queue };
 }
 const pushAnalysisState = () => send('analysis:state', analysisState());
@@ -1084,15 +1108,22 @@ app.whenReady().then(() => {
     return true;
   });
   // Analyse interrompue (Sklip fermé ou planté) : la reprendre là où elle en était, ou l'abandonner.
-  ipcMain.handle('analysis:resume', () => {
-    const p = interrupted;
-    interrupted = null;
-    pushAnalysisState();
-    if (!p) return null;
-    if (p.kind === 'again' && p.folder) return reanalyze(p.folder);
-    if (p.video && fs.existsSync(p.video)) return runAnalysis(p.video, { ...(p.rec || {}), folder: p.folder || undefined, startedAt: undefined, span: undefined });
-    throw new Error('La vidéo de cette analyse est introuvable (déplacée ou supprimée ?).');
+  ipcMain.handle('analysis:resume', () => resumeInterrupted());
+  // Analyse qui n'avance plus depuis 20 min (stall-watch.js) : on arrête le moteur et elle repart toute seule.
+  ipcMain.handle('analysis:restart', () => {
+    const pid = analysisPause.pid;
+    if (!analysisRunning || !pid) return false;
+    restartWanted = true;
+    killTree(pid);
+    return true;
   });
+  setInterval(() => {
+    if (stallWatch.checkStall(analysisRunning, Date.now(), !!(analysisPause.state().paused || analysisPause.wanted))) {
+      log.warn(`Analyse bloquée ? Plus d'avancement depuis 20 min (${analysisRunning.message || ''})`);
+      jadd('analysis', "L'analyse semble bloquée", { detail: `Plus d'avancement depuis 20 min : ${analysisRunning.message || ''}`, level: 'warn' });
+      pushAnalysisState();
+    }
+  }, 30 * 1000).unref();
   ipcMain.handle('analysis:dropInterrupted', () => {
     const p = interrupted;
     interrupted = null;

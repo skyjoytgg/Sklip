@@ -36,3 +36,33 @@ test('moteur léger : se ferme tout seul quand il ne sert plus', { skip: !hasEng
     assert.strictEqual(w.running, false);
   } finally { w.close(); }
 });
+
+test('moteur léger bloqué : arrêté, sa demande échoue, la suivante repart sur un moteur neuf (Sky 09/12)', async () => {
+  const { EventEmitter } = require('node:events');
+  const children = [];
+  const make = (answer) => {
+    const c = new EventEmitter();
+    c.stdout = new EventEmitter();
+    c.stderr = new EventEmitter();
+    c.pid = 0;
+    c.stdin = {
+      write(line) {
+        const { id } = JSON.parse(line);
+        if (answer) setImmediate(() => c.stdout.emit('data', Buffer.from(JSON.stringify({ type: 'result', id, data: { ok: 1 } }) + '\n')));
+      },   // sinon : ne répond jamais (miniature d'un clip abîmé)
+      end() {},
+    };
+    children.push(c);
+    return c;
+  };
+  const killed = [];
+  const w = createWorker({ packaged: false, devEngineDir: '.' }, {
+    spawnFn: () => make(children.length > 0), log() {}, stuckMs: 200,
+    killFn: (c) => { killed.push(c); setImmediate(() => c.emit('close', 1)); } });
+  try {
+    await assert.rejects(w.run('thumb', {}), /ne répondait plus/);
+    assert.strictEqual(killed.length, 1);
+    assert.deepStrictEqual(await w.run('thumb', {}), { ok: 1 });         // moteur neuf
+    assert.strictEqual(children.length, 2);
+  } finally { w.close(); }
+});

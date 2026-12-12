@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('sklip', {
   updateCheck: () => ipcRenderer.invoke('update:check'),
   onUpdateState: on('update:state'),
   analysisCancel: () => ipcRenderer.invoke('analysis:cancel'),
+  analysisRestart: () => ipcRenderer.invoke('analysis:restart'),
   analysisResume: () => ipcRenderer.invoke('analysis:resume'),
   analysisDropInterrupted: () => ipcRenderer.invoke('analysis:dropInterrupted'),
   reanalyze: (folder) => ipcRenderer.invoke('analysis:again', folder),

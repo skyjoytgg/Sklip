@@ -10,6 +10,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from .ffrun import run_guarded
 from .overlays import Word, build_ass, ass_filter, transcribe
 from . import sfx
 from . import mixing
@@ -544,10 +545,9 @@ def render_montage(spec: MontageSpec, progress=None) -> str:
         _prefetch_words(spec)
 
         def extra(cmd: list[str]) -> None:
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = run_guarded(cmd)
             if r.returncode != 0 and enc != "libx264":
-                r = subprocess.run([*cmd[:cmd.index("-c:v")], *encoder_args("libx264"), *cmd[cmd.index("-c:a"):]],
-                                   capture_output=True, text=True)
+                r = run_guarded([*cmd[:cmd.index("-c:v")], *encoder_args("libx264"), *cmd[cmd.index("-c:a"):]])
             if r.returncode != 0:
                 raise RuntimeError(f"FFmpeg a échoué sur un écran de transition : {r.stderr[-800:]}")
             with lock:
@@ -556,10 +556,10 @@ def render_montage(spec: MontageSpec, progress=None) -> str:
         def one(i: int) -> None:
             clip = spec.clips[i]
             ass_file = _clip_overlays(spec, clip, os.path.join(tmp, f"part_{i:03d}.ass"))
-            r = subprocess.run(_clip_cmd(spec, clip, src, parts[i], enc, ass_file), capture_output=True, text=True)
+            r = run_guarded(_clip_cmd(spec, clip, src, parts[i], enc, ass_file))
             if r.returncode != 0 and enc != "libx264":
                 # La carte graphique refuse parfois plusieurs encodages à la fois : on refait ce clip au processeur.
-                r = subprocess.run(_clip_cmd(spec, clip, src, parts[i], "libx264", ass_file), capture_output=True, text=True)
+                r = run_guarded(_clip_cmd(spec, clip, src, parts[i], "libx264", ass_file))
             if r.returncode != 0:
                 raise RuntimeError(f"FFmpeg a échoué sur le clip {i + 1} : {r.stderr[-800:]}")
             with lock:
@@ -584,8 +584,10 @@ def render_montage(spec: MontageSpec, progress=None) -> str:
         final = os.path.join(tmp, "final.mp4") if spec.auto_mix else spec.output
         playlist = music_playlist(spec)
         joined = os.path.join(tmp, "joined.mp4") if playlist else final
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing,
-                        "-c", "copy", "-movflags", "+faststart", joined], check=True, capture_output=True)
+        r = run_guarded(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing,
+                         "-c", "copy", "-movflags", "+faststart", joined])
+        if r.returncode != 0:
+            raise RuntimeError(f"FFmpeg a échoué en collant les clips : {r.stderr[-800:]}")
         if playlist:
             total = montage_duration(spec)
             margs, mfilter = music_inputs(spec, total)
@@ -593,9 +595,9 @@ def render_montage(spec: MontageSpec, progress=None) -> str:
             mix = (f"{mfilter};[mus]{vol}[m0];[0:a]asplit[a0][k];"
                    f"[m0][k]sidechaincompress={mixing.DUCK['music']}[m];"   # la musique s'efface sous la voix
                    "[a0][m]amix=inputs=2:normalize=0:duration=first[a]") if spec.auto_mix else                   f"{mfilter};[mus]{vol}[m];[0:a][m]amix=inputs=2:normalize=0:duration=first[a]"
-            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", joined, *margs, "-filter_complex", mix,
-                                "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                                "-movflags", "+faststart", final], capture_output=True, text=True)
+            r = run_guarded(["ffmpeg", "-v", "error", "-y", "-i", joined, *margs, "-filter_complex", mix,
+                             "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                             "-movflags", "+faststart", final])
             if r.returncode != 0:
                 raise RuntimeError(f"FFmpeg a échoué en ajoutant la musique : {r.stderr[-800:]}")
         if spec.auto_mix:

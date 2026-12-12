@@ -1316,3 +1316,25 @@ et une case à cocher choisit « meilleur passage de chaque clip » ou « clips 
   une lofi sous le son du jeu ne se distingue pas des sons de Valorant (seule la musique du menu ressort). Un vrai
   détecteur demanderait un petit modèle d'IA de reconnaissance de sons (à télécharger, à valider avec Sky). À la place :
   un avertissement clair dans la fenêtre des clips (son déjà mélangé → mettre la musique en pause ou régler Medal).
+
+### 09/12/2026 — Analyse d'un pote bloquée à 5 % (« environ 44 h ») avec ses clips Medal
+- Cause trouvée et reproduite : un clip abîmé fait écrire à FFmpeg des milliers de lignes d'erreur pendant
+  l'assemblage ; Sklip ne les lisait qu'à la fin → tuyau plein, FFmpeg attendait pour toujours (bloqué au milieu de
+  l'assemblage = 5 % de la barre). Corrigé (`compil.run_with_progress`) : erreurs lues au fil de l'eau, et FFmpeg
+  arrêté s'il n'avance plus pendant 5 min. Le clip abîmé de test s'assemble maintenant en 17 s.
+- Temps restant : assemblage (0–10 % de la barre) et analyse (10–100 %) estimés chacun à part
+  (« assemblage des clips : environ 6 min »), au lieu d'extrapoler l'assemblage à toute la barre.
+
+### 09/12/2026 — Autres blocages possibles (Sky : « d'autres bugs comme ça à prévoir ? » → « tout »)
+- **Beaucoup de clips d'un coup** : au-delà de ~85 clips, la commande FFmpeg dépassait la longueur permise par
+  Windows (« Nom de fichier ou extension trop long »), et chaque clip ouvert en même temps coûtait ~20 Mo
+  (40 clips = 1,5 Go). Réencodage par paquets de 20 (`compil._encode`), morceaux collés sans réencoder. Testé : 95 clips.
+- **Alarme « analyse bloquée » (seuil 20 min : la vraie analyse du 06/12 reste au plus 51 s sans avancement)** (`app/src/main/stall-watch.js`) : plus aucun avancement pendant 20 min (hors pause
+  pendant un enregistrement) → l'accueil le dit, avec « Arrêter et relancer » (reprend là où elle en était),
+  « Annuler » et « Envoyer le rapport ». Noté dans le journal.
+- **Moteur léger** (miniatures, cadrage, sous-titres…) : s'il ne répond plus pendant 10 min, il est arrêté avec son
+  FFmpeg et relancé à la demande suivante (avant : tout attendait jusqu'au redémarrage de Sklip).
+- **Exports** : même garde-fou que l'assemblage (`sklip_engine/ffrun.run_guarded` : erreurs lues au fil de l'eau,
+  FFmpeg arrêté après 5 min sans avancer).
+- Les messages d'erreur du moteur gardés en mémoire par l'appli sont limités aux derniers 20 000 caractères.
+- Vérifié sans risque : lecture des kills, du score, du chat (erreurs FFmpeg jetées, pas de tuyau qui se remplit).
