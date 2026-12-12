@@ -59,10 +59,12 @@ test('moteur léger bloqué : arrêté, sa demande échoue, la suivante repart s
   const w = createWorker({ packaged: false, devEngineDir: '.' }, {
     spawnFn: () => make(children.length > 0), log() {}, stuckMs: 200,
     killFn: (c) => { killed.push(c); setImmediate(() => c.emit('close', 1)); } });
+  // La surveillance du moteur ne retient pas Node (unref) : sans ce minuteur, Node 22 (GitHub) s'arrête avant la fin.
+  const keepAlive = setInterval(() => {}, 1000);
   try {
     await assert.rejects(w.run('thumb', {}), /ne répondait plus/);
     assert.strictEqual(killed.length, 1);
     assert.deepStrictEqual(await w.run('thumb', {}), { ok: 1 });         // moteur neuf
     assert.strictEqual(children.length, 2);
-  } finally { w.close(); }
+  } finally { clearInterval(keepAlive); w.close(); }
 });
