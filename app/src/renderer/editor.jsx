@@ -24,6 +24,11 @@ const momentLabel = (m) => (m.type === 'rr' && m.meta?.rr != null ? `rr${m.meta.
 const mainMoment = (clip) => [...(clip.moments || [])].sort((a, b) => (b.score || 0) - (a.score || 0))[0];
 
 function initProject(session) {
+  const p0 = initProject0(session);
+  return session.deaths ? { ...p0, deaths: session.deaths } : p0;     // pas de zoom quand le streamer meurt (effets)
+}
+
+function initProject0(session) {
   // Montage déjà retouché (sauvegardé dans le dossier du stream) : on le reprend tel quel.
   if (session.project && session.project.clips) {
     const saved = M.dropBrokenSubs({ ...M.createProject({}), ...session.project });
@@ -429,9 +434,13 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
   const camFull = vertical && layout === 'cam_full';
   // Effets (zoom, tremblement, flash…) : mêmes formules qu'à l'export, appliqués à l'image du jeu.
   const fx = clip ? FX.fxState(FX.clipEffects(project, clip, speech), clip.start + player.local) : null;
-  const fxStyle = fx && (fx.zoom !== 1 || fx.gray || fx.glitch) ? {
-    transform: `translate(${(fx.dx * 100).toFixed(2)}%, ${(fx.dy * 100).toFixed(2)}%) scale(${fx.zoom.toFixed(4)})`,
-    filter: [fx.gray ? 'grayscale(1)' : '', fx.glitch ? `drop-shadow(${fx.glitch * 2}px 0 0 rgba(255,0,60,.65)) drop-shadow(-${fx.glitch * 2}px 0 0 rgba(0,220,255,.65))` : '']
+  // Zoom / cadrage à la main (images clés) : appliqué avant les effets, comme à l'export.
+  const kv = clip ? ADV.shownView(ADV.viewAt(clip, clip.start + player.local)) : null;
+  const keyT = kv && kv.zoom > 1.0005 ? ` scale(${kv.zoom.toFixed(4)}) translate(${((0.5 - kv.x) * 100).toFixed(3)}%, ${((0.5 - kv.y) * 100).toFixed(3)}%)` : '';
+  const fxOn = fx && (fx.zoom !== 1 || fx.gray || fx.glitch);
+  const fxStyle = fxOn || keyT ? {
+    transform: (fxOn ? `translate(${(fx.dx * 100).toFixed(2)}%, ${(fx.dy * 100).toFixed(2)}%) scale(${fx.zoom.toFixed(4)})` : '') + keyT || undefined,
+    filter: !fxOn ? undefined : [fx.gray ? 'grayscale(1)' : '', fx.glitch ? `drop-shadow(${fx.glitch * 2}px 0 0 rgba(255,0,60,.65)) drop-shadow(-${fx.glitch * 2}px 0 0 rgba(0,220,255,.65))` : '']
       .join(' ').trim() || undefined,
   } : undefined;
   const fxLayers = fx && (fx.flash > 0 || fx.vignette > 0) ? (
@@ -454,7 +463,7 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
        <div className="pv-trans" style={trStyle}>
         {vertical && layout === 'cam_top' && camBox}
         {camFull && (videoSrc && theCam && clip
-          ? <CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} rate={rate} boxRatio={1080 / 1920} full focus={clip.focus} />
+          ? <div className="pv-keyed" style={fxStyle}><CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} rate={rate} boxRatio={1080 / 1920} full focus={clip.focus} /></div>
           : <div className="pv-cam full">CAM EN GRAND</div>)}
         {camFull ? <div className="pv-hidden">{gameBox}</div> : gameBox}
         {vertical && layout === 'cam_bottom' && camBox}
@@ -522,9 +531,9 @@ function TiktokPanel({ project, setProject, speech, discordSpeech }) {
             <button key={x} className="btn ghost sm" title="Prendre ce titre"
               onClick={() => setProject({ ...project, hook: { ...hook, on: true, text: x === auto ? null : x } })}>{x}</button>))}
         </div>)}
-      <label className="check"><input type="checkbox" checked={project.sfx !== false}
+      <label className="check"><input type="checkbox" checked={project.sfx === true}
         onChange={(e) => setProject({ ...project, sfx: e.target.checked })} /> Bruitage « boum » sur les gros kills (ace, multi-kill, clutch)</label>
-      {project.sfx !== false && (
+      {project.sfx === true && (
         <div className="row sub-styles" role="radiogroup" aria-label="Volume des bruitages">
           {M.SFX_LEVELS.map(([id, label]) => {
             const cur = (project.sfxLevel || 'normal') === id;
@@ -762,6 +771,12 @@ function Timeline({ project, setProject, selected, setSelected, player, speech, 
                           style={{ left: ((a - c.start) / sp) * pps, width: Math.max(10, ((b - a) / sp) * pps) }}
                           onPointerDown={(ev) => { ev.stopPropagation(); setSelected(c.id); onText(x.id); player.setT(offsets[i] + Math.min(b - a - 0.05, 0.25 * sp) / sp + (a - c.start) / sp); }}>T {x.text}</span>;
                       })}
+                    </div>)}
+                  {ADV.hasKeys(c) && ADV.clipKeys(c).length > 0 && (
+                    <div className="tl-keys">
+                      {ADV.clipKeys(c).map((k) => (
+                        <span key={k.id} className="tl-key" title={`Image clé · zoom ${Math.round(k.zoom * 100)} %`} style={{ left: ((k.t - c.start) / sp) * pps }}
+                          onPointerDown={(ev) => { ev.stopPropagation(); setSelected(c.id); onText(null); player.setT(offsets[i] + (k.t - c.start) / sp); }}>◆</span>))}
                     </div>)}
                   <div className={'h r' + (cut.end ? ' cuts' : '')} title={cut.end ? 'Coupe une phrase' : undefined}
                     onPointerDown={(e) => onTrimDown(e, c, 'end')} />

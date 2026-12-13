@@ -5,12 +5,18 @@ const M = require('../src/renderer/editor-model');
 
 const clip = (moments, start = 100, end = 130) => ({ id: 'c1', start, end, moments });
 
-test('effets auto : zoom sur chaque kill, tremblement + flash sur un ace ; les « à cocher » pas par défaut', () => {
+test('effets auto sobres (Sky 13/12 : « comme un montage fait à la main ») : un coup sur le kill qui compte', () => {
   const c = clip([{ type: 'ace', t: 120, meta: { kills: [110, 112, 114, 117, 120] } }, { type: 'kill', t: 110 }]);
   const fx = FX.clipEffects({}, c);
-  // Dernier kill : le tremblement (qui zoome déjà) remplace le zoom punch (Sky 07/12 : « pour un kill j'ai deux effets »).
-  assert.deepStrictEqual(fx.filter((e) => e.type === 'zoom').map((e) => e.start), [109.95, 111.95, 113.95, 116.95]);
-  assert.deepStrictEqual(fx.filter((e) => e.type !== 'zoom').map((e) => [e.type, e.start, e.power]), [['shake', 120, 3], ['flash', 120, 2]]);
+  // Ace : un seul tremblement sur le dernier kill (pas un zoom par kill, pas de flash par défaut) ; le kill seul de
+  // 110 s, loin de là, garde son petit zoom léger.
+  assert.deepStrictEqual(fx.map((e) => [e.type, e.start, e.power]), [['zoom', 109.95, 1], ['shake', 120, 2]]);
+  // Deux kills seuls à 2 s d'écart : un seul zoom (au plus un coup toutes les 4 s).
+  assert.strictEqual(FX.clipEffects({}, clip([{ type: 'kill', t: 105 }, { type: 'kill', t: 107 }])).length, 1);
+  // Multi-kill : un zoom moyen sur le dernier kill seulement.
+  assert.deepStrictEqual(FX.clipEffects({}, clip([{ type: 'multikill', t: 106, meta: { kills: [102, 104, 106] } }])).map((e) => [e.type, e.start, e.power]),
+    [['zoom', 105.95, 2]]);
+  assert.deepStrictEqual(FX.clipEffects({ fx: { auto: { flash: true } } }, c).filter((e) => e.type === 'flash').map((e) => e.start), [120]);
   const all = FX.clipEffects({ fx: { auto: { glitch: true, zoomslow: true, vignette: true, bw: true } } },
     clip([{ type: 'clutch', t: 125, meta: { kills: [121, 125] } }, { type: 'multikill', t: 105, meta: { kills: [103, 105] } }]));
   assert.ok(all.some((e) => e.type === 'zoomslow' && e.start === 122 && e.end === 125.05));
@@ -49,5 +55,16 @@ test('effets : état image par image (aperçu) et envoi au moteur', () => {
   assert.strictEqual(FX.fxState(effects, 13).gray, true);
   const c = clip([{ type: 'kill', t: 110 }]);
   const spec = M.toRenderSpec({ clips: [c], texts: {}, volumes: {}, fmt: '9x16' }, { video: 'v.mp4', output: 'o.mp4' });
-  assert.deepStrictEqual(spec.clips[0].effects, [{ type: 'zoom', start: 9.95, end: 10.45, power: 2 }]);   // temps dans le clip
+  assert.deepStrictEqual(spec.clips[0].effects, [{ type: 'zoom', start: 9.95, end: 10.45, power: 1 }]);   // temps dans le clip
+});
+
+test('pas de zoom quand le streamer se fait tuer (Sky 13/12)', () => {
+  const c = clip([{ type: 'kill', t: 110 }, { type: 'multikill', t: 120, meta: { kills: [118, 120] } }, { type: 'scream', t: 125 }]);
+  // Mort 0,75 s après le kill de 110 (comme sur le live du 06/12) et pendant le cri : rien ; le multi-kill garde son zoom.
+  const fx = FX.clipEffects({ deaths: [110.75, 125.3] }, c);
+  assert.deepStrictEqual(fx.map((e) => [e.type, e.start]), [['zoom', 119.95]]);
+  assert.strictEqual(FX.clipEffects({}, c).length, 3);
+  // Un effet ajouté à la main reste.
+  assert.strictEqual(FX.clipEffects({ deaths: [110.75], fx: { added: [{ id: 'm', type: 'zoom', start: 110, end: 110.5 }] } }, c)
+    .filter((e) => e.start === 110).length, 1);
 });

@@ -18,7 +18,7 @@ function plan(session, { formats = ['9x16'], cam, channel = '', teaser = true, s
     const clips = es.clips.map((c) => ({ ...c, moments: es.moments.filter((m) => m.t >= c.start && m.t <= c.end) }));
     // Vidéos YouTube (best-of, une partie) : un seul export, en 16:9, sans teaser (Sky 28/11 : exportées toutes seules).
     for (const fmt of M.isLongTheme(theme) ? ['16x9'] : formats) {
-      let project = M.createProject({ clips, streamDuration: es.stream.duration, fmt, bgm: bgm || undefined });
+      let project = { ...M.createProject({ clips, streamDuration: es.stream.duration, fmt, bgm: bgm || undefined }), deaths: es.deaths };
       project = S.applyStyle(project, style).project;                 // les habitudes du streamer
       if (M.isLongTheme(theme)) project = M.asYoutube(project, theme);
       else {

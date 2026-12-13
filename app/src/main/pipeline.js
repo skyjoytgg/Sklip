@@ -77,6 +77,7 @@ function editorSession(session, theme, { cam, tracks } = {}) {
     overlaps: session.compil_overlaps || null,   // passages en double retirés à l'assemblage (clips qui se chevauchent)          // clips déposés : où chaque clip se trouve dans la vidéo de travail
     theme: th, themes: session.themes, target: (session.targets || {})[th] || session.target,
     moments: session.moments, clips: session.clips[th] || [],
+    deaths: session.deaths || [],          // morts du streamer : pas de zoom quand il se fait tuer (Sky 13/12)
     cam: picked.cam, camSource: picked.source, camDetected: session.cam_detected || null,
     tracks: tracks || session.tracks || null,
     speech: (session.speech || []).slice().sort((a, b) => a[0] - b[0]),   // triées : recherche rapide (zoom rythmé)

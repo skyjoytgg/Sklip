@@ -93,6 +93,7 @@ class RenderClip:
     speed: float = 1.0                            # montage avancé : 0.25 à 4 (voir advanced.py)
     trans_in: dict | None = None                  # transition avec le clip d'avant : {type, dur, tail?} (temps final)
     trans_out: dict | None = None                 # transition avec le clip d'après : {type, dur}
+    keys: list = field(default_factory=list)      # zoom / cadrage à la main : [{t, zoom, x, y, ease}] (temps du clip)
 
 
 @dataclass
@@ -200,6 +201,12 @@ def _fx_level(e) -> int:
     return min(3, max(1, int(e.get("power") or 2))) - 1
 
 
+def game_filter(effects: list | None, keys: list | None, w: int, h: int) -> str:
+    """Ce qui s'applique à l'image du jeu : cadrage à la main (images clés), puis les effets."""
+    return ",".join(f for f in (advanced.keyframe_filter(keys, w, h) if keys else "",
+                                effects_filter(effects, w, h) if effects else "") if f)
+
+
 def effects_filter(effects: list, w: int, h: int) -> str:
     """Filtres FFmpeg (séparés par des virgules) pour une image w × h, ou "" s'il n'y a rien à faire."""
     zoom, dx, dy, flash, extra = [], [], [], [], []
@@ -249,14 +256,14 @@ def video_filter(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None
                  dur: float, fade: float, post: str = "", friend: dict | None = None,
                  friend_input: str | None = None, friend_delay: float = 0.0, focus: tuple | None = None,
                  stickers: list | None = None, zooms: list | None = None, effects: list | None = None,
-                 fade_in: bool = True, fade_out: bool = True) -> str:
+                 fade_in: bool = True, fade_out: bool = True, keys: list | None = None) -> str:
     """Graphe vidéo pour un clip. Entrée [0:v], sortie [v]. `post` : filtre ajouté après la mise en page
     (ex. incrustation des sous-titres). `friend` : réaction d'un pote (entrée `friend_input`)."""
     tail = [post] if post else []
     if fade > 0 and dur > 2 * fade:
         tail += [f"fade=t=in:st=0:d={fade}"] if fade_in else []
         tail += [f"fade=t=out:st={dur - fade:.3f}:d={fade}"] if fade_out else []
-    base = _layout(fmt, layout, src_w, src_h, cam, fps, focus, effects)
+    base = _layout(fmt, layout, src_w, src_h, cam, fps, focus, effects, keys)
     last = "[lay]"
     if zooms and cam is not None and fmt == "16x9":
         from .youtube import cam_zoom_filter
@@ -273,12 +280,12 @@ def video_filter(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None
 
 
 def _layout(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None, fps: int,
-            focus: tuple | None = None, effects: list | None = None) -> str:
-    """Mise en page du clip : entrée [0:v], sortie [lay]. `effects` : appliqués à l'image du jeu."""
+            focus: tuple | None = None, effects: list | None = None, keys: list | None = None) -> str:
+    """Mise en page du clip : entrée [0:v], sortie [lay]. `effects`, `keys` : appliqués à l'image du jeu."""
     stacked = fmt != "16x9" and layout in ("cam_top", "cam_bottom") and cam is not None
-    if effects and not stacked:
+    if (effects or keys) and not stacked:
         w, h = (1920, 1080) if fmt == "16x9" else (1080, 1920)
-        fx = effects_filter(effects, w, h)
+        fx = game_filter(effects, keys, w, h)
         if fx:
             return _layout(fmt, layout, src_w, src_h, cam, fps, focus).replace("[lay]", "[lay0]") + f";[lay0]{fx}[lay]"
     if fmt == "16x9":
@@ -312,7 +319,7 @@ def _layout(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None, fps
     cam_chain = (f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{cam_h}:force_original_aspect_ratio=increase,"
                  f"crop={W}:{cam_h}")
     game_chain = f"crop={gw}:{src_h}:(iw-{gw})/2:0,scale={W}:{game_h}"
-    fx = effects_filter(effects, W, game_h) if effects else ""
+    fx = game_filter(effects, keys, W, game_h)
     if fx:
         game_chain += "," + fx
     order = "[cam][game]" if layout == "cam_top" else "[game][cam]"
@@ -412,7 +419,8 @@ def _clip_cmd(spec: MontageSpec, clip: RenderClip, src: dict, out: str, enc: str
     vf = video_filter(spec.fmt, clip.layout, src["width"], src["height"], cam, spec.fps, dur, vfade,
                       post=ass_filter(ass_file) if ass_file else "", friend=clip.friend if friend_input else None,
                       friend_input=friend_input, friend_delay=friend_delay, focus=clip.focus, stickers=stickers,
-                      zooms=zooms, effects=clip.effects, fade_in=not clip.trans_in, fade_out=not clip.trans_out)
+                      zooms=zooms, effects=clip.effects, fade_in=not clip.trans_in, fade_out=not clip.trans_out,
+                      keys=clip.keys)
     speed = advanced.speed_of(clip)
     if speed != 1 or clip.trans_in or clip.trans_out:
         # Montage avancé : le clip terminé (temps du live) est accéléré / ralenti d'un bloc, puis les transitions.
@@ -434,7 +442,8 @@ def _clip_cmd(spec: MontageSpec, clip: RenderClip, src: dict, out: str, enc: str
 
 def _tail_input(spec: MontageSpec, clip: RenderClip, src: dict, cmd: list[str]) -> tuple[list[str], str, str]:
     """Fondu enchaîné : la suite du clip d'avant (même mise en page), à effacer sur le début de celui-ci.
-    tail = {end, room, layout, cam, focus, speed}. `room` : secondes disponibles après sa fin (0 : image figée)."""
+    tail = {end, room, layout, cam, focus, speed, keys}. `room` : secondes disponibles après sa fin (0 : image figée).
+    `keys` : cadrage du clip d'avant (temps de ce clip-là) ; on garde celui de sa fin."""
     t, d = clip.trans_in["tail"], float(clip.trans_in["dur"])
     sp = min(advanced.SPEED_MAX, max(advanced.SPEED_MIN, float(t.get("speed") or 1)))
     back = advanced.TAIL_BACK
@@ -443,7 +452,8 @@ def _tail_input(spec: MontageSpec, clip: RenderClip, src: dict, cmd: list[str]) 
     cmd = cmd + ["-ss", f"{max(0.0, float(t['end']) - back):.3f}", "-t", f"{length:.3f}", "-i", spec.video]
     cam = Rect(*(float(t["cam"][k]) for k in "xywh")) if t.get("cam") else spec.cam
     focus = (float(t["focus"]["x"]), float(t["focus"]["y"])) if t.get("focus") else None
-    lay = _layout(spec.fmt, t.get("layout", "cam_top"), src["width"], src["height"], cam, spec.fps, focus)
+    keys = advanced.held_keys(t.get("keys"), float(t.get("len") or 1e9))
+    lay = _layout(spec.fmt, t.get("layout", "cam_top"), src["width"], src["height"], cam, spec.fps, focus, keys=keys)
     # Étiquettes à part : le clip lui-même utilise déjà les mêmes.
     lay = re.sub(r"\[(?!0:v\])(\w+)\]", r"[q_\1]", lay).replace("[0:v]", f"[{n}:v]").replace("[q_lay]", "")
     chain = (f"{lay},setpts=(PTS-STARTPTS)/{sp:.5f},fps={spec.fps},"

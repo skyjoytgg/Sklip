@@ -92,6 +92,10 @@ test('bruitages : plus de whoosh entre les clips (trop fort), impact sur le dern
     { id: 'd', start: 400, end: 410 },                       // plus loin dans le live
     { id: 'e', start: 50, end: 60 },                         // retour en arrière
   ]);
+  // Sky 13/12 : plus de « boum » tout seul ; seulement si la case est cochée.
+  assert.ok(M.sfxForClips(p).every((x) => !x.length));
+  assert.strictEqual(M.toRenderSpec(p, {}).clips[0].sfx, undefined);
+  p.sfx = true;
   const s = M.sfxForClips(p);
   assert.deepStrictEqual(s[0], [{ kind: 'impact', t: 10.97 }]);
   // Sky 07/12 (v0.1.26) : le whoosh entre deux clips était agressif et beaucoup trop fort → plus aucun.
@@ -136,10 +140,11 @@ test('vidéo YouTube : pas de zoom rythmé, sauf coché à la main', () => {
   assert.strictEqual(FX.clipEffects({ youtube: true, fx: { auto: { punchin: true } } }, c, speech).filter((e) => e.type === 'punchin').length, 1);
 });
 
-test('rires et cris : un petit zoom au début du moment', () => {
+test('rires : plus d’effet tout seul (Sky 13/12) ; cri : un léger tremblement', () => {
   const c = { id: 'a', start: 100, end: 130, moments: [{ type: 'laugh', t: 112, meta: { t_start: 110 } }] };
-  const z = FX.clipEffects({}, c).filter((e) => e.type === 'zoom');
-  assert.ok(z.some((e) => Math.abs(e.start - 110) < 0.1));
+  assert.deepStrictEqual(FX.clipEffects({}, c), []);
+  const s = { ...c, moments: [{ type: 'scream', t: 120, meta: { t_start: 119.8 } }] };
+  assert.deepStrictEqual(FX.clipEffects({}, s).map((e) => [e.type, e.power]), [['shake', 1]]);
 });
 
 test('rythme rapide : habitude apprise (temps morts presque toujours remis → plus coupés d’office)', () => {
@@ -188,7 +193,7 @@ test('titre accroche : bulles du chat et répliques des mates attendent qu’il 
 
 test('effets : jamais deux mouvements en même temps ; l’effet posé à la main passe avant', () => {
   const c = { id: 'a', start: 100, end: 140, moments: [
-    { type: 'multikill', t: 113.6, meta: { count: 2, kills: [113.2, 113.6] } }, { type: 'kill', t: 113.6 },
+    { type: 'ace', t: 113.6, meta: { count: 5, kills: [110, 111, 112, 113.2, 113.6] } }, { type: 'kill', t: 113.6 },
     { type: 'scream', t: 125, meta: { t_start: 124.9 } }] };
   const speech = [[100.5, 101], [110, 116], [117, 118], [119, 122]];
   const fx = FX.clipEffects(PUNCH, c, speech);
@@ -202,7 +207,7 @@ test('effets : jamais deux mouvements en même temps ; l’effet posé à la mai
 });
 
 test('tremblement retiré à la main : le zoom punch revient sur le kill', () => {
-  const c = { id: 'a', start: 100, end: 130, moments: [{ type: 'multikill', t: 113.6, meta: { count: 2, kills: [110, 113.6] } }] };
+  const c = { id: 'a', start: 100, end: 130, moments: [{ type: 'ace', t: 113.6, meta: { count: 5, kills: [110, 111, 112, 113, 113.6] } }] };
   const fx = FX.clipEffects({}, c);
   const shake = fx.find((e) => e.type === 'shake');
   assert.ok(!fx.some((e) => e.type === 'zoom' && e.start > 113));
@@ -244,7 +249,7 @@ test('3. teaser : un seul effet par coupe, pas de « boum »', () => {
   const t = { id: 't', start: 119.5, end: 120.5, teaser: true, moments: [{ type: 'ace', t: 120, meta: { kills: [110, 115, 120] } }] };
   const fx = FX.clipEffects({}, t);
   assert.deepStrictEqual(fx.map((e) => e.type), ['shake']);
-  const p = project([t, { id: 'a', start: 105, end: 125, moments: t.moments }]);
+  const p = { ...project([t, { id: 'a', start: 105, end: 125, moments: t.moments }]), sfx: true };
   assert.deepStrictEqual(M.sfxForClips(p)[0], []);
   assert.ok(M.sfxForClips(p)[1].some((x) => x.kind === 'impact'));
 });
@@ -280,7 +285,7 @@ test('titres accroche au choix : celui du moment, ta phrase, un classique', () =
 
 test('bruitages léger / normal / fort', () => {
   const ace = { type: 'ace', t: 105, meta: { kills: [101, 103, 105] } };
-  const p = project([{ id: 'a', start: 100, end: 110, moments: [ace] }]);
+  const p = { ...project([{ id: 'a', start: 100, end: 110, moments: [ace] }]), sfx: true };
   assert.strictEqual(M.sfxForClips(p)[0][0].volume, undefined);
   assert.strictEqual(M.sfxForClips({ ...p, sfxLevel: 'leger' })[0][0].volume, 0.6);
   assert.strictEqual(M.sfxForClips({ ...p, sfxLevel: 'fort' })[0][0].volume, 1.5);

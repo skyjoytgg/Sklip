@@ -118,3 +118,67 @@ def test_texte_qui_suit_la_vitesse(stream, tmp_path):
     s = {"file": str(png), "start": 2.0, "end": 4.0, "x": 760, "y": 440, "w": 400, "h": 200, "anim": "sec", "free": True}
     out = render(stream, tmp_path / "x.mp4", [RenderClip(1, 5, layout="game_only", stickers=[s], speed=2)])
     assert pixel(out, 0.8)[1] < 60 and pixel(out, 1.2)[1] > 200 and pixel(out, 1.8)[1] > 200
+
+
+# ── Zooms et cadrages à la main (images clés, Sky 13/12) ─────────────────────────────────────────────────────
+@pytest.fixture(scope="module")
+def halves(tmp_path_factory):
+    """Image coupée en deux : rouge à gauche, bleue à droite (6 s)."""
+    v = tmp_path_factory.mktemp("keys") / "halves.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=640x720:r=30:d=6",
+                    "-f", "lavfi", "-i", "color=blue:s=640x720:r=30:d=6", "-f", "lavfi", "-i", "sine=f=440:d=6",
+                    "-filter_complex", "[0][1]hstack[v]", "-map", "[v]", "-map", "2:a", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-c:a", "aac", str(v)], check=True)
+    return str(v)
+
+
+ZOOM_LEFT = [{"t": 1, "zoom": 1, "x": 0.5, "y": 0.5}, {"t": 1.5, "zoom": 2, "x": 0.25, "y": 0.5}]
+
+
+def test_cadrage_par_defaut_ne_fait_rien():
+    assert advanced.keyframe_filter([], 1920, 1080) == ""
+    assert advanced.keyframe_filter([{"t": 0, "zoom": 1, "x": 0.5, "y": 0.5}], 1920, 1080) == ""
+    assert advanced.keyframe_filter([{"t": "x"}], 1920, 1080) == ""
+
+
+def test_zoom_par_images_cles(halves, tmp_path):
+    out = render(halves, tmp_path / "k.mp4", [RenderClip(0, 4, layout="game_only", keys=ZOOM_LEFT)])
+    assert lengths(out)[0] == pytest.approx(4, abs=0.06)
+    assert pixel(out, 0.5, x="iw*3/4")[2] > 200          # avant : image entière (bleu à droite)
+    assert pixel(out, 2.5, x="iw*3/4")[0] > 200          # après : zoomé sur la moitié gauche, tout rouge
+    assert pixel(out, 2.5, x="iw-16")[0] > 200
+
+
+def test_cadrage_jamais_hors_image(halves, tmp_path):
+    keys = [{"t": 0, "zoom": 2, "x": 0, "y": 0}]          # centre trop à gauche : recalé sur le bord
+    out = render(halves, tmp_path / "e.mp4", [RenderClip(0, 2, layout="game_only", keys=keys)])
+    assert pixel(out, 1, x="iw-16", y="ih-16")[0] > 200 and pixel(out, 1, x="8", y="8")[0] > 200
+
+
+def test_saut_instantane(halves, tmp_path):
+    keys = [{"t": 0, "zoom": 1, "x": 0.5, "y": 0.5}, {"t": 1, "zoom": 2, "x": 0.25, "y": 0.5, "ease": "net"}]
+    out = render(halves, tmp_path / "n.mp4", [RenderClip(0, 2, layout="game_only", keys=keys)])
+    assert pixel(out, 0.9, x="iw*3/4")[2] > 200 and pixel(out, 1.1, x="iw*3/4")[0] > 200
+
+
+def test_cadrage_suit_la_vitesse(halves, tmp_path):
+    out = render(halves, tmp_path / "s.mp4", [RenderClip(0, 4, layout="game_only", keys=ZOOM_LEFT, speed=2)])
+    assert pixel(out, 0.3, x="iw*3/4")[2] > 200 and pixel(out, 1.4, x="iw*3/4")[0] > 200
+
+
+def test_cadrage_9x16_webcam_ne_bouge_pas(halves, tmp_path):
+    # Webcam (en haut à gauche, rouge) : le zoom ne touche que le jeu, la webcam reste rouge.
+    render_montage(MontageSpec(video=halves, output=str(tmp_path / "v.mp4"), fmt="9x16", encoder="libx264", auto_mix=False,
+                               cam=Rect(0, 0, 0.3, 0.3),
+                               clips=[RenderClip(0, 3, layout="cam_top", keys=[{"t": 0, "zoom": 3, "x": 0.9, "y": 0.5}])]))
+    out = str(tmp_path / "v.mp4")
+    assert pixel(out, 1, y="200")[0] > 200                # webcam : toujours la même
+    assert pixel(out, 1, y="1300")[2] > 200               # jeu : zoomé à droite, tout bleu
+
+
+def test_fondu_enchaine_garde_le_cadrage(halves, tmp_path):
+    tail = {"end": 2, "room": 3, "layout": "game_only", "speed": 1, "len": 2, "keys": ZOOM_LEFT}
+    out = render(halves, tmp_path / "f.mp4", [
+        RenderClip(0, 2, layout="game_only", keys=ZOOM_LEFT),
+        RenderClip(3, 5, layout="game_only", trans_in={"type": "fondu", "dur": 0.5, "tail": tail})])
+    assert pixel(out, 2.03, x="iw*3/4")[0] > 200         # la suite du clip d'avant, toujours zoomée

@@ -1359,3 +1359,36 @@ choix est gardé. Notre propre présentation, pas une copie de celle de CapCut.
   les deux clips, pas la vidéo exportée.
 - Étapes suivantes annoncées à Sky : images / GIF / vidéos par-dessus, vraie timeline à plusieurs pistes, zooms et
   mouvements à la main, filtres de couleur.
+
+### 13/12/2026 — CapCut regardé, « Montage avancé » 2e étape : zooms et cadrages à la main (images clés) — **v0.1.33**
+Sky : « est-ce que tu peux voir l'interface CapCut avec toutes les options et les mettre sur Sklip ? pose-moi des
+questions ». Réponses : ouvrir CapCut (oui), tout dans « Montage avancé », priorités = zooms / images clés, ralenti
+fluide + courbes de vitesse, plusieurs pistes + incrustations, filtres et couleurs ; publier d'abord la v0.1.32 (fait).
+- CapCut 7.3 ouvert sur le PC de Sky (projet existant ouvert, rien modifié) : liste complète des options et ce que
+  Sklip a déjà dans `docs/CAPCUT-COMPARAISON.md`. On reprend des fonctions, pas l'apparence ni les contenus de CapCut.
+  À noter : les légendes auto sont devenues payantes dans CapCut (gratuites dans Sklip).
+- **Zoom et cadrage** (panneau du montage avancé) : mini-carte où on glisse le cadre, curseur de zoom 100–300 %.
+  Chaque changement pose une image clé à la barre rouge ; entre deux, l'image bouge (en douceur, régulier ou
+  instantané). « ⚡ Zoom éclair » : zoome, tient ~1,5 s et revient. Losanges ◆ jaunes sur les clips de la timeline.
+- Ne touche que l'image du jeu (la webcam reste en place en 9:16), avant les effets ; textes, bulles et sous-titres ne
+  bougent pas. Suit la vitesse du clip, la coupe d'un clip et le fondu enchaîné (la suite garde le cadrage de la fin).
+- Code : `clip.keys` (advanced-model.js : viewAt, setKey, quickZoom…) et `advanced.keyframe_filter` côté moteur, mêmes
+  formules. Tests : 7 moteur, 5 appli ; essai Electron avec le vrai live (curseur, mini-carte, zoom éclair en lecture),
+  export 9:16 réel regardé image par image.
+- Reste (choisi par Sky) : ralenti fluide + courbes de vitesse, plusieurs pistes + incrustations, filtres et couleurs.
+
+### 13/12/2026 — Effets automatiques plus sobres
+Sky : « pour les effets je ne veux pas que tu en abuses pendant les montages, je veux que ça ressemble quand même à
+des montages faits à la main ».
+- Un seul coup par moment fort, sur le kill qui compte : zoom léger pour un kill seul, zoom moyen sur le dernier kill
+  d'un multi-kill ou d'un clutch, tremblement moyen (au lieu de fort) sur le dernier kill d'un ace. Plus de zoom sur
+  chaque kill, plus de tremblement sur les multi-kills, plus de zoom sur les rires (cri : léger tremblement).
+- Flash blanc devenu « à cocher ». Au plus un coup toutes les 4 s dans un clip (le plus fort gagne).
+- Sur les vrais montages de Sky : best-of du 06/12 24 → 8 effets (322 s), « kills » 7 → 2, compil du 13/12 6 → 1.
+- Les effets mis à la main et les cases cochées ne changent pas.
+- Sky : « enlève aussi les sons des tremblements » → le « boum » sur le dernier kill d'un ace / multi-kill / clutch
+  n'est plus mis tout seul (case « Bruitage boum » décochée par défaut, y compris dans les montages déjà faits).
+- Sky : « et ne zoome pas quand je me fais tuer » → plus de zoom / tremblement / flash automatique si le streamer meurt
+  dans les 2,5 s qui suivent (ou vient de mourir) : morts de l'analyse (`session.deaths`) passées à l'éditeur et à
+  l'export automatique (`project.deaths`). Cas réel : multi-kill du 06/12 à 47:55, mort 1,3 s après → plus de zoom.
+  Les effets mis à la main restent.

@@ -46,6 +46,8 @@ export function AdvancedPanel({ project, setProject, clip, now, textSel, setText
           </div>
         </>)}
 
+      <KeyPanel project={project} setProject={setProject} clip={clip} now={now} seek={seek} />
+
       <div className="lbl">Textes</div>
       {texts.map((t) => (
         <div key={t.id} className={'adv-text' + (sel === t ? ' on' : '')}>
@@ -87,6 +89,67 @@ export function AdvancedPanel({ project, setProject, clip, now, textSel, setText
         seek(r.project.clips[i].texts.at(-1).start + 0.25 * speed);
       }}>+ Ajouter un texte ici</button>
     </div>);
+}
+
+// ---------- Zoom et cadrage (images clés) ----------
+const pct = (v) => `${Math.round(v * 100)} %`;
+const secs = (v) => `${v.toFixed(1).replace('.', ',')} s`;
+
+function KeyPanel({ project, setProject, clip, now, seek }) {
+  const box = useRef(null);
+  const held = useRef(false);
+  const inside = now >= clip.start - 0.01 && now <= clip.end + 0.01;
+  const t = inside ? Math.min(clip.end, Math.max(clip.start, now)) : clip.start;
+  const v = A.shownView(A.viewAt(clip, t));
+  const here = A.keyAt(clip, t);
+  const keys = A.clipKeys(clip);
+  const speed = A.speedOf(clip);
+  const set = (patch) => setProject((p) => A.setKey(p, clip.id, t, patch));
+  // Forme de l'image du jeu : bande sous la webcam en 9:16, tout l'écran sinon.
+  const ratio = project.fmt === '16x9' ? 16 / 9 : ['cam_top', 'cam_bottom'].includes(clip.layout) ? 1080 / 1280 : 9 / 16;
+  const moveTo = (e) => {
+    const r = box.current.getBoundingClientRect();
+    set({ x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) });
+  };
+  return (
+    <>
+      <div className="lbl">Zoom et cadrage{keys.length > 0 && <span className="note"> · {keys.length} image{keys.length > 1 ? 's' : ''} clé{keys.length > 1 ? 's' : ''}</span>}</div>
+      <div className="adv-keys">
+        <div ref={box} className="adv-minimap" style={{ aspectRatio: String(ratio), width: ratio > 1 ? 150 : 86 }} title="Glisse pour choisir ce qu'on voit"
+          onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); held.current = true; moveTo(e); }}
+          onPointerMove={(e) => { if (held.current) moveTo(e); }}
+          onPointerUp={() => { held.current = false; }} onPointerCancel={() => { held.current = false; }}>
+          <div className="adv-view" style={{ left: `${(v.x - 0.5 / v.zoom) * 100}%`, top: `${(v.y - 0.5 / v.zoom) * 100}%`,
+            width: `${100 / v.zoom}%`, height: `${100 / v.zoom}%` }} />
+        </div>
+        <div className="adv-keyctl">
+          <label className="adv-zoom note">Zoom <b>{pct(v.zoom)}</b>
+            <input type="range" min="100" max={A.KEY_ZOOM_MAX * 100} step="5" value={Math.round(v.zoom * 100)}
+              onChange={(e) => set({ zoom: Number(e.target.value) / 100 })} /></label>
+          <div className="row wrap">
+            {here
+              ? <button className="btn ghost sm" title="Enlever l'image clé de la barre rouge" onClick={() => setProject(A.removeKey(project, clip.id, here.id))}>◇ Enlever cette image clé</button>
+              : <button className="btn ghost sm" title="Garder le cadrage actuel à cet instant" onClick={() => set({})}>◆ Image clé ici</button>}
+            <button className="btn ghost sm" title="Zoome sur le centre du cadre pendant 2 secondes, puis revient"
+              onClick={() => setProject(A.quickZoom(project, clip.id, t, v.zoom > 1.05 ? { zoom: v.zoom, x: v.x, y: v.y } : {}))}>⚡ Zoom éclair</button>
+            {(v.zoom !== 1 || v.x !== 0.5 || v.y !== 0.5) && <button className="link" onClick={() => set({ zoom: 1, x: 0.5, y: 0.5 })}>Image entière</button>}
+          </div>
+          {here && keys.indexOf(keys.find((k) => k.id === here.id)) > 0 && (
+            <div className="seg full" title="Comment l'image arrive sur ce cadrage">{Object.entries(A.EASES).map(([k, l]) => (
+              <button key={k} className={(here.ease || 'doux') === k ? 'on' : ''} onClick={() => set({ ease: k })}>{l}</button>))}</div>)}
+        </div>
+      </div>
+      {keys.length > 0 && (
+        <div className="adv-keylist">
+          {keys.map((k) => (
+            <span key={k.id} className={'adv-key' + (here && here.id === k.id ? ' on' : '')}>
+              <button className="link" title="Aller à cette image clé" onClick={() => seek(k.t)}>◆ {secs((k.t - clip.start) / speed)} · {pct(k.zoom)}</button>
+              <button className="link danger" title="Enlever" onClick={() => setProject(A.removeKey(project, clip.id, k.id))}>✕</button>
+            </span>))}
+          <button className="link" onClick={() => setProject(A.clearKeys(project, clip.id))}>Tout enlever</button>
+        </div>)}
+      <div className="note">Place la barre rouge, puis zoome ou glisse le cadre : ça pose une image clé. Entre deux images clés, l'image bouge toute seule.</div>
+    </>);
 }
 
 // ---------- Aperçu ----------

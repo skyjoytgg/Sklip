@@ -3,6 +3,8 @@
 //   clip.speed : 0,25 à 4 (absent = vitesse normale)
 //   clip.trans : { type, dur } = transition vers le clip SUIVANT
 //   clip.texts : [{ id, start, end, text, font, size, color, look, anim, x, y }], temps du stream, comme les bulles
+//   clip.keys  : [{ id, t, zoom, x, y, ease }] images clés du cadrage (Sky 13/12), temps du stream ; x / y = centre de ce
+//                qu'on voit dans l'image du jeu (0 à 1), zoom de 1 à 3, ease = comment on ARRIVE sur cette image clé
 
 const round = (x) => Math.round(x * 1000) / 1000;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -97,7 +99,8 @@ function transitionsForRender(p, i, { cards = null, camFor = () => null } = {}) 
     const part = (p.parts || []).find((x) => x.start < a.end && a.end <= x.end + 0.05);
     const limit = part ? part.end : p.streamDuration ?? a.end;
     out.trans_in = { type: 'fondu', dur: before.dur, tail: { end: a.end, room: round(Math.max(0, limit - a.end - 0.05)),
-      layout: a.layout, speed: speedOf(a), cam: camFor(a) || undefined, focus: a.layout === 'cam_full' && a.focus ? a.focus : undefined } };
+      layout: a.layout, speed: speedOf(a), cam: camFor(a) || undefined, focus: a.layout === 'cam_full' && a.focus ? a.focus : undefined,
+      ...(hasKeys(a) ? { keys: keysForRender(a), len: round(a.end - a.start) } : {}) } };
   } else if (before) out.trans_in = { type: before.type, dur: round(before.dur / 2) };
   // Fondu enchaîné : rien à dessiner sur la fin de ce clip, mais le moteur doit savoir qu'il ne passe pas par le noir.
   if (after) out.trans_out = { type: after.type, dur: round(after.dur / 2) };
@@ -186,20 +189,94 @@ function textSticker(c, tx, img, file, fmt) {
     ...(tx.start < c.start - 0.02 ? { cont_in: true } : {}), ...(tx.end > c.end + 0.02 ? { cont_out: true } : {}) };
 }
 
+// ---------- Zooms et cadrages (images clés) ----------
+const KEY_ZOOM_MAX = 3;
+const EASES = { doux: 'En douceur', lineaire: 'Régulier', net: 'Instantané' };
+const VIEW0 = { zoom: 1, x: 0.5, y: 0.5 };
+const keysOf = (c) => ((c && c.keys) || []).slice().sort((a, b) => a.t - b.t);
+const ease = (kind, u) => (kind === 'net' ? 0 : kind === 'lineaire' ? u : u * u * (3 - 2 * u));
+
+/** Cadrage demandé à l'instant `t` (temps du stream) : { zoom, x, y }. Même formule que advanced.keyframe_filter. */
+function viewAt(c, t) {
+  const ks = keysOf(c);
+  if (!ks.length) return { ...VIEW0 };
+  if (t < ks[0].t) return pick(ks[0]);
+  for (let i = 1; i < ks.length; i++) {
+    const a = ks[i - 1]; const b = ks[i];
+    if (t < b.t) {
+      const e = ease(b.ease, (t - a.t) / Math.max(1e-3, b.t - a.t));
+      return { zoom: a.zoom + (b.zoom - a.zoom) * e, x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e };
+    }
+  }
+  return pick(ks[ks.length - 1]);
+}
+const pick = (k) => ({ zoom: k.zoom, x: k.x, y: k.y });
+
+/** Ce qu'on voit vraiment : le centre est recalé pour ne jamais sortir de l'image (comme le recadrage du moteur). */
+function shownView(v) {
+  const z = clamp(v.zoom, 1, KEY_ZOOM_MAX); const h = 0.5 / z;
+  return { zoom: z, x: clamp(v.x, h, 1 - h), y: clamp(v.y, h, 1 - h) };
+}
+
+const keyAt = (c, t) => keysOf(c).find((k) => Math.abs(k.t - t) < 0.04) || null;
+
+/** Pose (ou modifie) l'image clé à l'instant `t` : par défaut, le cadrage qu'on voit déjà à cet instant. */
+function setKey(p, clipId, t, patch = {}) {
+  const c = p.clips.find((x) => x.id === clipId);
+  if (!c) return p;
+  const at = round(clamp(t, c.start, c.end));
+  const old = keyAt(c, at);
+  const base = old || { id: `k${Date.now().toString(36)}${(seq++).toString(36)}`, t: at, ease: 'doux', ...viewAt(c, at) };
+  const n = { ...base, ...patch };
+  n.zoom = round(clamp(Number(n.zoom) || 1, 1, KEY_ZOOM_MAX)); n.x = round(clamp(n.x, 0, 1)); n.y = round(clamp(n.y, 0, 1));
+  if (patch.t != null) n.t = round(clamp(patch.t, c.start, c.end));
+  return patchClip(p, clipId, { keys: [...(c.keys || []).filter((k) => k.id !== base.id), n].sort((a, b) => a.t - b.t) });
+}
+const removeKey = (p, clipId, id) => {
+  const c = p.clips.find((x) => x.id === clipId);
+  return c ? patchClip(p, clipId, { keys: (c.keys || []).filter((k) => k.id !== id) }) : p;
+};
+const clearKeys = (p, clipId) => patchClip(p, clipId, { keys: [] });
+
+/** Images clés qui tombent dans le clip (les autres comptent quand même pour le cadrage). */
+const clipKeys = (c) => keysOf(c).filter((k) => k.t >= c.start - 0.01 && k.t <= c.end + 0.01);
+
+/**
+ * « Zoom éclair » : à partir de `t`, on zoome sur (x, y) en `inT` s, on reste, puis on revient en `outT` s.
+ * `hold` : temps passé zoomé (temps du stream). Ne touche pas aux images clés d'ailleurs.
+ */
+function quickZoom(p, clipId, t, { zoom = 1.6, x = 0.5, y = 0.5, inT = 0.25, hold = 1.5, outT = 0.3 } = {}) {
+  const c = p.clips.find((k) => k.id === clipId);
+  if (!c) return p;
+  const s = speedOf(c);
+  const a = clamp(t, c.start, c.end); const before = viewAt(c, a);
+  const pts = [[a, before, 'doux'], [a + inT * s, { zoom, x, y }, 'doux'], [a + (inT + hold) * s, { zoom, x, y }, 'lineaire'],
+    [a + (inT + hold + outT) * s, before, 'doux']].filter(([u]) => u <= c.end + 0.01);
+  let q = patchClip(p, clipId, { keys: (c.keys || []).filter((k) => k.t < a - 0.04 || k.t > pts[pts.length - 1][0] + 0.04) });
+  for (const [u, v, e] of pts) q = setKey(q, clipId, u, { ...v, ease: e });
+  return q;
+}
+
+/** Images clés pour le moteur : temps dans le clip (avant la vitesse), comme les effets. */
+const keysForRender = (c) => keysOf(c).map((k) => ({ t: round(k.t - c.start), zoom: k.zoom, x: k.x, y: k.y, ease: k.ease || 'doux' }));
+const hasKeys = (c) => keysOf(c).some((k) => k.zoom !== 1 || k.x !== 0.5 || k.y !== 0.5);
+
 /** Le clip a-t-il des réglages du montage avancé ? */
-const hasAdvanced = (c) => !!c && (speedOf(c) !== 1 || !!c.trans || clipTexts(c).length > 0);
+const hasAdvanced = (c) => !!c && (speedOf(c) !== 1 || !!c.trans || clipTexts(c).length > 0 || hasKeys(c));
 
 /** Réglages repris quand un montage est refait (durée changée, réanalyse) : `olds` = clips de l'ancien montage. */
 function carryAdvanced(clip, olds) {
   const twin = olds.find((o) => Math.min(o.end, clip.end) - Math.max(o.start, clip.start) >= (clip.end - clip.start) * 0.5);
   const texts = olds.flatMap((o) => clipTexts(o)).filter((t, i, all) => all.findIndex((x) => x.id === t.id) === i
     && t.start >= clip.start && t.start < clip.end);
+  const keys = twin && hasKeys(twin) ? keysOf(twin) : [];
   return { ...(twin && speedOf(twin) !== 1 ? { speed: twin.speed } : {}), ...(twin && twin.trans ? { trans: twin.trans } : {}),
-    ...(texts.length ? { texts } : {}) };
+    ...(texts.length ? { texts } : {}), ...(keys.length ? { keys } : {}) };
 }
 
 module.exports = {
   SPEEDS, speedOf, outDur, speedLabel, setSpeed, TRANSITIONS, TRANS_DURATIONS, transitionAfter, setTransition, setAllTransitions,
   transitionAt, transitionsForRender, FONTS, LOOKS, ANIMS, COLORS, addText, editText, removeText, clipTexts, textState, textSticker,
-  hasAdvanced, carryAdvanced,
+  hasAdvanced, carryAdvanced, KEY_ZOOM_MAX, EASES, viewAt, shownView, keyAt, setKey, removeKey, clearKeys, clipKeys, quickZoom,
+  keysForRender, hasKeys,
 };

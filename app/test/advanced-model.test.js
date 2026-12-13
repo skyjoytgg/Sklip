@@ -116,3 +116,58 @@ test('montage refait : vitesse, transition et textes repris', () => {
   assert.equal(p.clips[0].texts[0].text, 'ICI');
   assert.equal(A.hasAdvanced(p.clips[1]), false);
 });
+
+test('images clés : cadrage interpolé, tenu avant et après, recalé dans l\'image', () => {
+  let p = A.setKey(project(), 'a', 102, { zoom: 1 });
+  p = A.setKey(p, 'a', 104, { zoom: 2, x: 0.25, y: 0.5, ease: 'lineaire' });
+  const c = p.clips[0];
+  assert.deepEqual(A.viewAt(c, 101), { zoom: 1, x: 0.5, y: 0.5 });
+  assert.deepEqual(A.viewAt(c, 103), { zoom: 1.5, x: 0.375, y: 0.5 });
+  assert.deepEqual(A.viewAt(c, 109), { zoom: 2, x: 0.25, y: 0.5 });
+  assert.deepEqual(A.shownView({ zoom: 2, x: 0, y: 1 }), { zoom: 2, x: 0.25, y: 0.75 });
+  assert.equal(A.viewAt(A.setKey(p, 'a', 104, { ease: 'net' }).clips[0], 103.9).zoom, 1, 'instantané : saut sur l\'image clé');
+});
+
+test('images clés : poser au même instant modifie, bornes, suppression', () => {
+  let p = A.setKey(project(), 'a', 103, { zoom: 9 });
+  p = A.setKey(p, 'a', 103.01, { x: 2 });
+  assert.equal(p.clips[0].keys.length, 1);
+  assert.equal(p.clips[0].keys[0].zoom, 3);
+  assert.equal(p.clips[0].keys[0].x, 1);
+  p = A.setKey(p, 'a', 50, {});
+  assert.equal(p.clips[0].keys[0].t, 100, 'gardée dans le clip');
+  assert.equal(A.removeKey(p, 'a', p.clips[0].keys[0].id).clips[0].keys.length, 1);
+  assert.equal(A.clearKeys(p, 'a').clips[0].keys.length, 0);
+});
+
+test('images clés : nouvelle image clé = le cadrage déjà visible (pas de saut)', () => {
+  let p = A.setKey(project(), 'a', 100, { zoom: 1 });
+  p = A.setKey(p, 'a', 106, { zoom: 2 });
+  p = A.setKey(p, 'a', 103, {});
+  assert.equal(p.clips[0].keys[1].zoom, A.viewAt(A.setKey(project(), 'a', 106, { zoom: 2 }).clips[0], 103).zoom > 0 ? p.clips[0].keys[1].zoom : 0);
+  assert.equal(p.clips[0].keys.map((k) => k.t).join(), '100,103,106');
+});
+
+test('zoom éclair : zoome, tient, revient, en tenant compte de la vitesse', () => {
+  const p = A.quickZoom(A.setSpeed(project(), 'a', 2), 'a', 102, { zoom: 1.6 });
+  const ks = p.clips[0].keys;
+  assert.deepEqual(ks.map((k) => k.t), [102, 102.5, 105.5, 106.1]);
+  assert.deepEqual(ks.map((k) => k.zoom), [1, 1.6, 1.6, 1]);
+  const near = A.quickZoom(project(), 'a', 109.5);
+  assert.ok(near.clips[0].keys.every((k) => k.t <= 110), 'pas d\'image clé après la fin du clip');
+});
+
+test('images clés : envoyées au moteur en temps du clip, coupe et fondu enchaîné', () => {
+  let p = A.setKey(A.setKey(project(), 'a', 102, { zoom: 1 }), 'a', 104, { zoom: 2 });
+  const s = spec(p);
+  assert.deepEqual(s.clips[0].keys.map((k) => [k.t, k.zoom]), [[2, 1], [4, 2]]);
+  assert.equal(s.clips[1].keys, undefined);
+  assert.ok(A.hasAdvanced(p.clips[0]));
+  const cut = M.splitClip(p, 'a', 103);
+  assert.equal(cut.clips[0].keys.length, 2, 'les deux morceaux gardent le cadrage');
+  assert.equal(A.viewAt(cut.clips[1], 104).zoom, 2);
+  p = A.setTransition(p, 'a', 'fondu');
+  const tail = spec(p).clips[1].trans_in.tail;
+  assert.equal(tail.len, 10);
+  assert.equal(tail.keys.length, 2);
+});

@@ -55,6 +55,7 @@ function makeClip(c) {
     speed: c.speed || 1,          // montage avancé (advanced-model.js) : vitesse, transition vers le clip suivant, textes
     trans: c.trans || null,
     texts: c.texts || [],
+    keys: c.keys || [],
     part: c.part || null,         // vidéo YouTube : « game:3 » (partie n° 3) ou « talk » (Just Chatting)
   };
 }
@@ -659,13 +660,14 @@ function afterHook(list, hook) {
 // ---------- Bruitages (Sky 07/12) ----------
 // « impact » sur le dernier kill d'un ace, d'un multi-kill (3 et plus) ou d'un clutch.
 // Plus de « whoosh » entre deux clips (Sky 07/12, v0.1.26 : agressif et beaucoup trop fort).
+// Sky 13/12 : « enlève aussi les sons des tremblements » → le « boum » n'est plus mis tout seul (case à cocher).
 const SFX_GAIN = { whoosh: 0.55, impact: 0.4 };   // comme engine/sklip_engine/sfx.py (GAIN)
 const SFX_LEVELS = [['leger', 'Léger', 0.6], ['normal', 'Normal', 1], ['fort', 'Fort', 1.5]];
 const sfxLevel = (p) => (SFX_LEVELS.find(([id]) => id === p.sfxLevel) || SFX_LEVELS[1])[2];
 const WHOOSH_PEAK = 0.18;    // s : le souffle est au plus fort à 0,18 s → la 1re partie finit le clip d'avant
 
 function sfxForClips(p) {
-  if (p.youtube || p.sfx === false) return p.clips.map(() => []);
+  if (p.youtube || p.sfx !== true) return p.clips.map(() => []);
   const all = p.clips.map(() => []);
   p.clips.forEach((c, i) => {
     const out = all[i];
@@ -1449,6 +1451,7 @@ function toRenderSpec(p, { video, output, cam, tracks, musicFile, musicStart, po
       mute_subs: p.texts.subtitles && muteSubs(c).length ? muteSubs(c) : undefined,
       sfx: sfx[i].length ? sfx[i] : undefined,
       speed: ADV.speedOf(c) !== 1 ? ADV.speedOf(c) : undefined,
+      keys: ADV.hasKeys(c) ? ADV.keysForRender(c) : undefined,           // zoom / cadrage à la main
       ...ADV.transitionsForRender(p, i, { cards, camFor: (a) => (a.cam && cam ? clipCam(a, cam, camManual) : null) }),
       fade: c.teaser || p.youtube ? 0 : undefined })),        // teaser, YouTube : coupes franches, sans fondu au noir
   };

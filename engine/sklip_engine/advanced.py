@@ -1,4 +1,5 @@
-"""« Montage avancé » (Sky 12/12) : vitesse d'un clip, transitions entre deux clips, textes libres.
+"""« Montage avancé » (Sky 12/12) : vitesse d'un clip, transitions entre deux clips, textes libres,
+zooms et cadrages à la main avec des images clés (Sky 13/12).
 
 Le clip est d'abord fabriqué normalement (temps du live), puis accéléré ou ralenti d'un bloc : sous-titres, bulles,
 effets et bruitages restent calés sans rien recalculer. Les transitions passent en dernier, en temps de la vidéo
@@ -103,6 +104,65 @@ def finish_video(inp: str, out: str, dur: float, speed: float, fps: int, w: int,
         step(",".join(fx))
     graph.append(f"{last}format=yuv420p{out}")
     return ";".join(graph)
+
+
+KEY_ZOOM_MAX = 3.0
+_DEFAULT_VIEW = (1.0, 0.5, 0.5)
+
+
+def _ease(kind: str | None, u: str) -> str | None:
+    """Arrivée sur une image clé : douce (accélère puis freine), régulière, ou instantanée (None : saut)."""
+    if kind == "net":
+        return None
+    if kind == "lineaire":
+        return u
+    return f"({u})*({u})*(3-2*({u}))"
+
+
+def _clean_keys(keys) -> list[dict]:
+    out = []
+    for k in keys or []:
+        try:
+            out.append({"t": float(k["t"]), "zoom": min(KEY_ZOOM_MAX, max(1.0, float(k.get("zoom") or 1))),
+                        "x": min(1.0, max(0.0, float(k.get("x", 0.5)))), "y": min(1.0, max(0.0, float(k.get("y", 0.5)))),
+                        "ease": k.get("ease") or "doux"})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(out, key=lambda k: k["t"])
+
+
+def _piecewise(keys: list[dict], attr: str) -> str:
+    """Valeur de `attr` au temps t : tenue avant la 1re image clé et après la dernière, interpolée entre deux."""
+    expr = f"{keys[-1][attr]:.5f}"
+    for a, b in reversed(list(zip(keys, keys[1:]))):
+        span = max(1e-3, b["t"] - a["t"])
+        e = _ease(b["ease"], f"(t-{a['t']:.4f})/{span:.4f}")
+        seg = f"{a[attr]:.5f}" if e is None else f"{a[attr]:.5f}+({b[attr] - a[attr]:.5f})*{e}"
+        expr = f"if(lt(t,{b['t']:.4f}),{seg},{expr})"
+    return f"if(lt(t,{keys[0]['t']:.4f}),{keys[0][attr]:.5f},{expr})"
+
+
+def keyframe_filter(keys, w: int, h: int) -> str:
+    """Zoom et cadrage animés d'une image w × h : `keys` = [{t, zoom, x, y, ease}] (t en temps du clip, x / y = centre
+    de ce qu'on voit, de 0 à 1). L'image est agrandie puis recadrée autour du centre (jamais de bord noir)."""
+    ks = _clean_keys(keys)
+    if not ks or all((k["zoom"], k["x"], k["y"]) == _DEFAULT_VIEW for k in ks):
+        return ""
+    z, cx, cy = (_piecewise(ks, a) for a in ("zoom", "x", "y"))
+    if len({k["zoom"] for k in ks}) == 1:
+        z = f"{ks[0]['zoom']:.5f}"
+    return (f"scale=w='2*trunc({w}*({z})/2)':h='2*trunc({h}*({z})/2)':eval=frame,"
+            f"crop={w}:{h}:x='clip(({cx})*iw-{w}/2,0,iw-{w})':y='clip(({cy})*ih-{h}/2,0,ih-{h})'")
+
+
+def held_keys(keys, at: float) -> list[dict]:
+    """Cadrage tenu à partir de l'instant `at` (suite d'un clip pour le fondu enchaîné) : une seule image clé."""
+    ks = _clean_keys(keys)
+    if not ks:
+        return []
+    last = [k for k in ks if k["t"] <= at]
+    k = last[-1] if last else ks[0]
+    return [{**k, "t": 0.0}]
 
 
 def free_text_filter(inp: str, s: dict, k: int, last: str) -> tuple[str, str]:

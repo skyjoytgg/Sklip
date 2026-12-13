@@ -10,11 +10,12 @@ const round = (x) => Math.round(x * 1000) / 1000;
 
 /** Les effets, dans l'ordre du panneau. `base` : posés tout seuls par défaut (étape 1) ; les autres sont à cocher. */
 const EFFECTS = {
-  zoom: { icon: '🔍', name: 'Zoom punch', dur: 0.5, base: true, help: 'Zoom rapide sur chaque kill, les rires et les cris' },
+  zoom: { icon: '🔍', name: 'Zoom punch', dur: 0.5, base: true, help: 'Petit zoom sur le kill qui compte (le dernier d\u2019un multi-kill ou d\u2019un clutch)' },
   // Sky 07/12 (v0.1.26) : « des zooms qui n'ont pas de sens quand quelqu'un parle sans action » → plus par défaut.
   punchin: { icon: '🎯', name: 'Zoom rythmé', dur: 2, base: false, help: 'Plan resserré une phrase sur deux : l’image bouge quand tu parles, même sans action' },
-  shake: { icon: '📳', name: 'Tremblement', dur: 0.4, base: true, help: "L'image tremble : multi-kill, ace, cri" },
-  flash: { icon: '⚡', name: 'Flash blanc', dur: 0.35, base: true, help: "Éclair blanc sur le dernier kill d'un ace ou d'un clutch" },
+  shake: { icon: '📳', name: 'Tremblement', dur: 0.4, base: true, help: "L'image tremble : dernier kill d'un ace, gros cri" },
+  // Sky 13/12 : « je ne veux pas que tu en abuses, que ça ressemble à des montages faits à la main » → à cocher.
+  flash: { icon: '⚡', name: 'Flash blanc', dur: 0.35, base: false, help: "Éclair blanc sur le dernier kill d'un ace ou d'un clutch" },
   zoomslow: { icon: '🔎', name: 'Zoom lent', dur: 3, base: false, help: "Zoom progressif avant le kill qui gagne un clutch" },
   glitch: { icon: '🌈', name: 'Glitch', dur: 0.3, base: false, help: 'Couleurs décalées sur les kills d’un multi-kill' },
   bw: { icon: '⚫', name: 'Noir et blanc', dur: 2, base: false, help: 'Sur une mort drôle ou une défaite' },
@@ -31,6 +32,13 @@ function fxOf(p) {
 const setFx = (p, patch) => ({ ...p, fx: { ...fxOf(p), ...patch } });
 
 const KILL_TYPES = new Set(['kill', 'multikill', 'ace', 'clutch']);
+/** Effets « coups » posés tout seuls : au plus un toutes les ACCENT_GAP secondes, le plus fort gagne (Sky 13/12). */
+const ACCENTS = new Set(['zoom', 'shake', 'flash']);       // (le glitch, à cocher, reste sur chaque kill)
+const ACCENT_GAP = 4;
+/** Sky 13/12 : « ne zoome pas quand je me fais tuer ». Pas d'effet de mouvement si le streamer meurt peu après
+ * (ou vient de mourir) : `deaths` = instants de ses morts (analyse, temps du stream). */
+const DEATH_BEFORE = 2.5, DEATH_AFTER = 0.5;
+const nearDeath = (deaths, s) => !!deaths && deaths.some((d) => d > s - DEATH_AFTER && d < s + DEATH_BEFORE);
 /** Effets qui bougent l'image (zoom) : jamais deux en même temps, sinon ils s'additionnent. */
 const MOTION = new Set(['zoom', 'punchin', 'shake', 'zoomslow']);
 
@@ -70,15 +78,17 @@ function speechFrom(speech, t) {
 
 /** Effets posés tout seuls d'après les moments d'un clip (temps du stream). `speech` : phrases du streamer
  * [[début, fin]] (zoom rythmé, Sky 07/12 : « zooms dynamiques »). */
-function autoEffects(c, auto = DEFAULT_AUTO, speech = null, removed = null) {
+function autoEffects(c, auto = DEFAULT_AUTO, speech = null, removed = null, deaths = null) {
   const out = [];
   const add = (type, start, end, power = 2) => {
     if (!auto[type]) return;
     const s = Math.max(c.start, start);
+    if ((MOTION.has(type) || type === 'flash') && type !== 'punchin' && nearDeath(deaths, type === 'zoomslow' ? (end ?? s) : s)) return;
     const e = Math.min(c.end, end ?? start + EFFECTS[type].dur);
     if (e - s < 0.1) return;
-    // Même effet presque au même moment (le kill d'un multi-kill est aussi un « kill ») : un seul.
-    if (out.some((x) => x.type === type && Math.abs(x.start - s) < 0.6)) return;
+    // Même effet presque au même moment (le kill d'un multi-kill est aussi un « kill ») : un seul, le plus fort.
+    const twin = out.findIndex((x) => x.type === type && Math.abs(x.start - s) < 0.6);
+    if (twin >= 0) { if (out[twin].power >= power) return; out.splice(twin, 1); }
     out.push({ id: `${type}@${round(start).toFixed(2)}`, type, start: round(s), end: round(e), power, auto: true });
   };
   // Sky 07/12 : « pour un kill j'ai deux effets ». Le tremblement zoome déjà : sur le kill qui tremble (dernier kill
@@ -89,7 +99,7 @@ function autoEffects(c, auto = DEFAULT_AUTO, speech = null, removed = null) {
   const kept = (type, t) => !(removed && removed.has(`${type}@${round(t).toFixed(2)}`));
   for (const m of c.moments || []) {
     const last = () => { const ks = killsOf(m); return ks[ks.length - 1]; };
-    if (auto.shake && (m.type === 'multikill' || m.type === 'ace') && kept('shake', last())) shakes.push(last());
+    if (auto.shake && m.type === 'ace' && kept('shake', last())) shakes.push(last());
     if (auto.shake && m.type === 'scream' && kept('shake', Number(m.t))) shakes.push(Number(m.t));
     if (auto.zoomslow && m.type === 'clutch' && kept('zoomslow', last() - 3)) shakes.push(last());
   }
@@ -98,12 +108,10 @@ function autoEffects(c, auto = DEFAULT_AUTO, speech = null, removed = null) {
     if (KILL_TYPES.has(m.type)) {
       const ks = killsOf(m);
       const last = ks[ks.length - 1];
-      for (const k of ks) if (!shaken(k)) add('zoom', k - 0.05);
-      if (m.type === 'multikill') {
-        add('shake', last);
-        for (const k of ks) add('glitch', k - 0.05);
-      }
-      if (m.type === 'ace') { add('shake', last, undefined, 3); add('flash', last); }
+      // Sky 13/12 (montages « faits à la main ») : un seul zoom, sur le kill qui compte, léger pour un kill seul.
+      if (!shaken(last)) add('zoom', last - 0.05, undefined, m.type === 'kill' ? 1 : 2);
+      if (m.type === 'multikill') for (const k of ks) add('glitch', k - 0.05);
+      if (m.type === 'ace') { add('shake', last, undefined, 2); add('flash', last); }
       if (m.type === 'clutch') {
         add('flash', last);
         add('zoomslow', last - 3, last + 0.05, 2);
@@ -111,8 +119,6 @@ function autoEffects(c, auto = DEFAULT_AUTO, speech = null, removed = null) {
       }
     }
     if (m.type === 'scream') add('shake', Number(m.t), undefined, 1);
-    const t0 = Number((m.meta && m.meta.t_start) ?? m.t);
-    if ((m.type === 'scream' || m.type === 'laugh') && !shaken(t0)) add('zoom', t0, undefined, 2);
     if (m.type === 'funny_death' || m.type === 'defeat') add('bw', Number(m.t) - 0.3, Number(m.t) + 1.7, 2);
   }
   // Une phrase sur deux (d'après sa place dans tout le live : les coupes ne changent pas l'alternance), plan resserré.
@@ -125,6 +131,13 @@ function autoEffects(c, auto = DEFAULT_AUTO, speech = null, removed = null) {
       add('punchin', a - 0.05, Math.min(c.end, b + 0.15), 2);
     }
   }
+  // Pas un coup toutes les secondes : les « coups » trop proches s'effacent devant le plus fort (même instant : ensemble).
+  const rank = (e) => e.power * 10 + ({ shake: 3, flash: 2, zoom: 1 }[e.type] || 0);
+  const kept2 = [];
+  for (const e of out.filter((x) => ACCENTS.has(x.type)).sort((a, b) => rank(b) - rank(a))) {
+    if (kept2.every((k) => Math.abs(k.start - e.start) < 0.3 || Math.abs(k.start - e.start) >= ACCENT_GAP)) kept2.push(e);
+  }
+  for (let i = out.length - 1; i >= 0; i--) if (ACCENTS.has(out[i].type) && !kept2.includes(out[i])) out.splice(i, 1);
   // Teaser (coupes d'une seconde, Sky 07/12 : trop d'effets d'un coup) : un seul effet par coupe, le plus fort.
   if (c.teaser && out.length > 1) {
     const rank = (e) => ({ shake: 4, zoom: 3, zoomslow: 2, flash: 1 }[e.type] || 0);
@@ -140,7 +153,7 @@ function clipEffects(p, c, speech = null) {
   const removed = new Set(fx.removed);
   const own = (p && p.fx && p.fx.auto) || {};
   const auto = p && p.youtube && own.punchin !== true ? { ...fx.auto, punchin: false } : fx.auto;
-  const autos = autoEffects(c, auto, speech, removed).filter((e) => !removed.has(e.id));
+  const autos = autoEffects(c, auto, speech, removed, p && p.deaths).filter((e) => !removed.has(e.id));
   const hand = fx.added.filter((e) => EFFECTS[e.type] && e.end > c.start && e.start < c.end)
     .map((e) => ({ ...e, start: Math.max(c.start, e.start), end: Math.min(c.end, e.end), auto: false }));
   return settle([...autos, ...hand]);
