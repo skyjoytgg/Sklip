@@ -3,6 +3,9 @@ import { CamEditor, CamCrop, camStatus } from './cam-editor.jsx';
 import { BufferedVideo } from './buffered-video.jsx';
 import * as M from './editor-model.js';
 import * as FX from './effects-model.js';
+import * as ADV from './advanced-model.js';
+import { AdvancedPanel, FreeTexts, GhostFrame } from './advanced-panel.jsx';
+import { freeTextImage } from './free-text.js';
 import * as S from './style-model.js';
 import { MOMENT_INFO } from './demo-data.js';
 import { api } from './api.js';
@@ -50,6 +53,8 @@ function initProject(session) {
   return M.attachReactions(q, session.reactions);
 }
 
+const videoUrl = (v) => (!v ? null : /^https?:/.test(v) ? v : `file:///${v}`);      // http : aperçu de démo seulement
+
 // ---------- Lecture (aperçu) ----------
 const EDITOR_DURATIONS = [30, 60, 180, 300];      // menu « Durée » à côté du thème (Sky 26/11)
 
@@ -79,20 +84,22 @@ function usePlayer(project) {
   }, [playing, total]);
   useEffect(() => { if (t > total) setT(total); }, [total]);
   const offsets = M.clipOffsets(project);
-  let idx = offsets.findIndex((o, i) => t >= o && t < o + (project.clips[i].end - project.clips[i].start));
+  let idx = offsets.findIndex((o, i) => t >= o && t < o + ADV.outDur(project.clips[i]));
   if (idx < 0) idx = project.clips.length - 1;
-  const local = idx >= 0 ? t - offsets[idx] : 0;
-  return { t, setT, playing, setPlaying: (v) => { if (v && t >= total) setT(0); setPlaying(v); }, idx, local, total, stallRef };
+  const out = idx >= 0 ? t - offsets[idx] : 0;                                    // temps final dans le clip
+  const local = idx >= 0 ? out * ADV.speedOf(project.clips[idx]) : 0;             // temps du stream depuis son début
+  return { t, setT, out, playing, setPlaying: (v) => { if (v && t >= total) setT(0); setPlaying(v); }, idx, local, total, stallRef };
 }
 
 /** La webcam du pote dans l'aperçu : incrustée dans un coin, ou en plein écran pendant le plan de coupe. */
-function FriendPreview({ clip, t, playing, vertical }) {
+function FriendPreview({ clip, t, playing, vertical, rate = 1 }) {
   const ref = useRef(null);
   const fr = M.friendAt(clip, t);
   useEffect(() => {
     const v = ref.current;
     if (!v || !fr) return;
     if (Math.abs(v.currentTime - fr.u) > 0.3) v.currentTime = fr.u;
+    if (v.playbackRate !== rate) v.playbackRate = rate;
     if (playing && v.paused) v.play().catch(() => {});
     if (!playing && !v.paused) v.pause();
   });
@@ -397,9 +404,17 @@ function useSfxPreview(project, player) {
   }, [player.idx, player.local, player.playing, files, list]);
 }
 
-function Preview({ project, player, videoSrc, cam, camManual = false, portraits = {}, needPortrait = () => {}, speech = null }) {
+function Preview({ project, player, videoSrc, cam, camManual = false, portraits = {}, needPortrait = () => {}, speech = null, adv = null }) {
   useSfxPreview(project, player);
   const clip = project.clips[player.idx];
+  const rate = ADV.speedOf(clip);
+  const frameRef = useRef(null);
+  // Transitions : mêmes formules qu'à l'export (advanced.py).
+  const cards = useMemo(() => (project.youtube ? M.ytCards(project) : null), [project]);
+  const tr = ADV.transitionAt(project, player.idx, player.out, cards);
+  const px = (frameRef.current ? frameRef.current.clientWidth : 300) / (project.fmt === '9x16' ? 1080 : 1920);
+  const trStyle = tr.scale !== 1 || tr.shift || tr.blur ? {
+    transform: `translateX(${(tr.shift * 100).toFixed(2)}%) scale(${tr.scale.toFixed(4)})`, filter: tr.blur ? `blur(${(tr.blur * px).toFixed(1)}px)` : undefined } : undefined;
   // Débuts des clips suivants : préparés à l'avance, pour couper sans temps de chargement (teaser surtout).
   const upcoming = project.clips.slice(player.idx + 1, player.idx + 3).map((c) => c.start);
   const vertical = project.fmt === '9x16';
@@ -409,7 +424,7 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
   // Sans webcam, pas de case « CAM » vide : le jeu prend tout l'écran (comme à l'export).
   const layout = clip ? M.shownLayout(clip, cam, camManual) : (cam ? 'cam_top' : 'game_only');
   const camBox = videoSrc && theCam && clip
-    ? <CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} boxRatio={1080 / 640} />
+    ? <CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} rate={rate} boxRatio={1080 / 640} />
     : <div className="pv-cam">CAM</div>;
   const camFull = vertical && layout === 'cam_full';
   // Effets (zoom, tremblement, flash…) : mêmes formules qu'à l'export, appliqués à l'image du jeu.
@@ -427,7 +442,7 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
   const gameBox = (
     <div className="pv-game" style={{ '--c': mm ? info(mm.type).color : '#333' }}>
       {videoSrc && clip ? <div className="bv" style={fxStyle}><BufferedVideo src={videoSrc} time={clip.start + player.local} playing={player.playing}
-        upcoming={upcoming} muted={false} stallRef={player.stallRef} /></div> : (
+        upcoming={upcoming} rate={rate} muted={false} stallRef={player.stallRef} /></div> : (
         <span className="pv-noclip" style={fxStyle}>{clip ? `${mm ? momentLabel(mm) : 'Clip'} · ${M.fmtTime(clip.start + player.local)}` : 'Aucun clip'}</span>
       )}
       {fxLayers}
@@ -435,10 +450,11 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
   );
   return (
     <div className={'preview ' + (vertical ? 'v' : 'h')}>
-      <div className="pv-frame">
+      <div className="pv-frame" ref={frameRef}>
+       <div className="pv-trans" style={trStyle}>
         {vertical && layout === 'cam_top' && camBox}
         {camFull && (videoSrc && theCam && clip
-          ? <CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} boxRatio={1080 / 1920} full focus={clip.focus} />
+          ? <CamCrop src={videoSrc} cam={theCam} time={clip.start + player.local} playing={player.playing} upcoming={upcoming} rate={rate} boxRatio={1080 / 1920} full focus={clip.focus} />
           : <div className="pv-cam full">CAM EN GRAND</div>)}
         {camFull ? <div className="pv-hidden">{gameBox}</div> : gameBox}
         {vertical && layout === 'cam_bottom' && camBox}
@@ -448,7 +464,7 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
           <div className="pv-text">{mm.meta?.count ? `${mm.meta.count} KILLS` : 'KILL'}{mm.meta?.knives?.length ? <><br />AU COUTEAU</> : null}</div>)}
         {showText && ['clutch_mate', 'ace_mate'].includes(mm.type) && project.texts.mates !== false && (
           <div className="pv-text">{M.mateText(mm)}</div>)}
-        {clip && clip.friend && <FriendPreview clip={clip} t={clip.start + player.local} playing={player.playing} vertical={vertical} />}
+        {clip && clip.friend && <FriendPreview clip={clip} t={clip.start + player.local} playing={player.playing} vertical={vertical} rate={rate} />}
         {clip && !M.hookCovers(project, player.idx, player.local) && (() => {
           const v = M.voiceAt(clip, clip.start + player.local);
           if (!v) return null;
@@ -470,9 +486,14 @@ function Preview({ project, player, videoSrc, cam, camManual = false, portraits 
         })()}
         {(() => {
           const hook = M.hookOf(project);
-          const at = M.clipOffsets(project)[player.idx] + player.local;
+          const at = player.t;
           return hook && at < M.HOOK_DUR ? <div className={'pv-hook' + (vertical ? '' : ' h')}>{hook.toUpperCase()}</div> : null;
         })()}
+        {clip && <FreeTexts project={project} clip={clip} t={clip.start + player.local} adv={adv} frameRef={frameRef} />}
+       </div>
+       <GhostFrame project={project} player={player} opacity={tr.ghost} cards={cards} frameRef={frameRef} />
+       {tr.black > 0 && <div className="pv-fx-flash" style={{ background: '#000', opacity: tr.black }} />}
+       {tr.white > 0 && <div className="pv-fx-flash" style={{ opacity: tr.white }} />}
       </div>
     </div>
   );
@@ -552,7 +573,7 @@ ${post.hashtags.join(' ')}`;
 }
 
 // ---------- Timeline ----------
-function Timeline({ project, setProject, selected, setSelected, player, speech }) {
+function Timeline({ project, setProject, selected, setSelected, player, speech, advanced = false, onAdvanced = () => {}, onText = () => {} }) {
   const [pps, setPps] = useState(28);        // pixels par seconde (zoom)
   const [drag, setDrag] = useState(null);    // { id, x0, dx, insert } | { trim, id, edge, x0, snap }
   const [mark, setMark] = useState(null);    // « Enlever un passage » : { id, t } = début marqué (temps du stream)
@@ -589,14 +610,14 @@ function Timeline({ project, setProject, selected, setSelected, player, speech }
     if (drag.scrub) { player.setT(timeAt(e)); return; }
     const dx = e.clientX - drag.x0;
     if (drag.trim) {
-      setProject(M.trimClip(drag.snap, drag.id, drag.edge, dx / pps, speech));
+      setProject(M.trimClip(drag.snap, drag.id, drag.edge, (dx / pps) * ADV.speedOf(drag.snap.clips.find((c) => c.id === drag.id)), speech));
       return;
     }
     const rect = ref.current.getBoundingClientRect();
     const x = (e.clientX - rect.left + ref.current.scrollLeft - 12) / pps;
     let insert = project.clips.length;
     for (let i = 0; i < project.clips.length; i++) {
-      const mid = offsets[i] + (project.clips[i].end - project.clips[i].start) / 2;
+      const mid = offsets[i] + ADV.outDur(project.clips[i]) / 2;
       if (x < mid) { insert = i; break; }
     }
     setDrag({ ...drag, dx, insert });
@@ -627,12 +648,12 @@ function Timeline({ project, setProject, selected, setSelected, player, speech }
     const i = project.clips.findIndex((c) => c.id === mark.id);
     const next = M.cutPassage(project, mark.id, mark.t, cutAt);
     setProject(next); setMark(null); setSelected(null);
-    if (next !== project) player.setT(M.clipOffsets(next)[i] + Math.max(0, Math.min(mark.t, cutAt) - markClip.start));
+    if (next !== project) player.setT(M.clipOffsets(next)[i] + Math.max(0, Math.min(mark.t, cutAt) - markClip.start) / ADV.speedOf(markClip));
   };
   const markZone = markClip ? (() => {
     const i = project.clips.indexOf(markClip);
     const b = under && under.id === mark.id ? cutAt : mark.t;
-    const x = (t) => (offsets[i] + t - markClip.start) * pps;
+    const x = (t) => (offsets[i] + (t - markClip.start) / ADV.speedOf(markClip)) * pps;
     return { left: x(Math.min(mark.t, b)), width: Math.max(2, Math.abs(x(b) - x(mark.t))) };
   })() : null;
   // Après un zoom à la molette, garde sous la souris l'instant qui y était.
@@ -685,7 +706,10 @@ function Timeline({ project, setProject, selected, setSelected, player, speech }
     <div className="timeline-wrap" data-tour="timeline">
       <div className="tl-tools">
         {markClip ? <span className="note mark-note">Début du passage marqué à {M.fmtTime(mark.t)} : avance la barre rouge à la fin du passage, puis « ✂ Enlever jusqu'ici » (touche X).</span> : <span className="note">Glisse un clip pour le déplacer · tire ses bords pour le rogner · glisse la barre rouge pour revoir · molette pour défiler (Ctrl + molette : zoom)</span>}
-        <div className="row">
+        <div className="row nowrap">
+          <button className={'btn ghost sm nowrap' + (advanced ? ' on' : '')} data-tour="advanced-btn"
+            title={advanced ? "Revenir à l'éditeur simple (tes réglages restent)" : 'Vitesse des clips, transitions et textes à placer où tu veux'}
+            onClick={() => onAdvanced(!advanced)}>🎬 Montage avancé{advanced ? ' ✓' : ''}</button>
           <button className="btn ghost sm" disabled={!canCut} onClick={cut}
             title={canCut ? 'Coupe le clip en deux à la barre rouge (touche C)' : "Place la barre rouge dans un clip (à plus d'1 s des bords)"}>✂ Couper ici</button>
           <button className={'btn sm ' + (markClip ? '' : 'ghost')} data-tour="passage" disabled={markClip ? !canEnd : !under} onClick={passage}
@@ -708,31 +732,50 @@ function Timeline({ project, setProject, selected, setSelected, player, speech }
               const mm = mainMoment(c);
               const dragging = drag && !drag.trim && drag.id === c.id && Math.abs(drag.dx) > 4;
               const cut = M.cutsSentence(c, speech);
+              const sp = ADV.speedOf(c);
               return (
                 <div key={c.id}
                   className={'tl-clip' + (selected === c.id ? ' sel' : '') + (dragging ? ' dragging' : '') + (c.teaser ? ' teaser' : '')}
                   title={c.teaser ? 'Teaser : un des meilleurs instants, rejoué en entier plus loin' : undefined}
-                  style={{ left: offsets[i] * pps, width: (c.end - c.start) * pps, '--c': c.teaser ? '#9146FF' : mm ? info(mm.type).color : '#666',
+                  style={{ left: offsets[i] * pps, width: ADV.outDur(c) * pps, '--c': c.teaser ? '#9146FF' : mm ? info(mm.type).color : '#666',
                     transform: dragging ? `translateX(${drag.dx}px)` : undefined }}
                   onPointerDown={(e) => onClipDown(e, c)}>
                   <div className={'h l' + (cut.start ? ' cuts' : '')} title={cut.start ? 'Coupe une phrase' : undefined}
                     onPointerDown={(e) => onTrimDown(e, c, 'start')} />
                   <div className="tl-label">
                     <b>{c.teaser ? '⚡ Teaser' : mm ? momentLabel(mm) : 'Clip'}{M.hasLiveMusic(project, c) && <span title="Musique du live gardée"> 🎵</span>}</b>
-                    <span>{(c.end - c.start).toFixed(1)} s</span>
+                    <span>{ADV.outDur(c).toFixed(1)} s{sp !== 1 && <b className="tl-speed" title={sp < 1 ? 'Ralenti' : 'Accéléré'}> {sp < 1 ? '🐢' : '⏩'} {ADV.speedLabel(sp)}</b>}</span>
                     <span className="tl-time" title="Moment du stream où commence ce clip">{c.joined ? '✂ ' : ''}{M.fmtTime(c.start)}</span>
                   </div>
                   <div className="tl-fx">
                     {FX.clipEffects(project, c, speech).map((e) => (
                       <span key={e.id} className="tl-fx-mark" title={`${FX.EFFECTS[e.type].name} à ${M.fmtClock(e.start - c.start)}`}
-                        style={{ left: (e.start - c.start) * pps, width: Math.max(10, (e.end - e.start) * pps) }}
-                        onPointerDown={(ev) => { ev.stopPropagation(); player.setT(offsets[i] + (e.start - c.start)); }}>
+                        style={{ left: ((e.start - c.start) / sp) * pps, width: Math.max(10, ((e.end - e.start) / sp) * pps) }}
+                        onPointerDown={(ev) => { ev.stopPropagation(); player.setT(offsets[i] + (e.start - c.start) / sp); }}>
                         {FX.EFFECTS[e.type].icon}</span>))}
                   </div>
+                  {ADV.clipTexts(c).length > 0 && (
+                    <div className="tl-fx tl-texts">
+                      {ADV.clipTexts(c).map((x) => {
+                        const a = Math.max(x.start, c.start); const b = Math.min(x.end, c.end);
+                        return <span key={x.id} className="tl-fx-mark tl-text" title={`Texte : ${x.text}`}
+                          style={{ left: ((a - c.start) / sp) * pps, width: Math.max(10, ((b - a) / sp) * pps) }}
+                          onPointerDown={(ev) => { ev.stopPropagation(); setSelected(c.id); onText(x.id); player.setT(offsets[i] + Math.min(b - a - 0.05, 0.25 * sp) / sp + (a - c.start) / sp); }}>T {x.text}</span>;
+                      })}
+                    </div>)}
                   <div className={'h r' + (cut.end ? ' cuts' : '')} title={cut.end ? 'Coupe une phrase' : undefined}
                     onPointerDown={(e) => onTrimDown(e, c, 'end')} />
                 </div>
               );
+            })}
+            {project.clips.slice(0, -1).map((c, i) => {
+              const tr = c.trans && ADV.TRANSITIONS[c.trans.type];
+              if (!tr && !advanced) return null;
+              return (
+                <button key={`tr-${c.id}`} className={'tl-trans' + (tr ? ' on' : '')} style={{ left: offsets[i + 1] * pps }}
+                  title={tr ? `Transition : ${tr.name}` : 'Ajouter une transition ici'}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => { setSelected(c.id); onAdvanced(true); player.setT(Math.max(offsets[i], offsets[i + 1] - 1)); }}>{tr ? tr.icon : '+'}</button>);
             })}
             {insertX != null && <div className="insert" style={{ left: insertX }} />}
             {markZone && <div className="tl-mark" style={markZone} title="Passage qui sera enlevé" />}
@@ -875,6 +918,10 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
   useEffect(() => { if (peek) { player.setPlaying(false); peekPlayer.setT(0); peekPlayer.setPlaying(true); } }, [peek]);
   const view = peek ? { project: peekP, player: peekPlayer } : { project, player };
   const clip = project.clips.find((c) => c.id === selected);
+  // « Montage avancé » : vitesse, transitions, textes libres. Coupé par défaut, gardé pour la prochaine fois.
+  const [advanced, setAdvanced] = useState(() => { try { return localStorage.getItem('sklip.advanced') === '1'; } catch { return false; } });
+  const [textSel, setTextSel] = useState(null);
+  const toggleAdvanced = (on) => { setAdvanced(on); setTextSel(null); try { localStorage.setItem('sklip.advanced', on ? '1' : '0'); } catch { /* pas grave */ } };
   const [subsJob, setSubsJob] = useState(null);
   const [friendMsg, setFriendMsg] = useState(null);
   const [agents, setAgents] = useState([]);           // agents Valorant (liste de l'éditeur)
@@ -941,7 +988,7 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
 
   const seekStream = (c, t) => {
     const i = project.clips.findIndex((x) => x.id === c.id);
-    player.setT(M.clipOffsets(project)[i] + Math.max(0, t - c.start));
+    player.setT(M.atStream(project, i, t));
   };
   const total = M.totalDuration(project);
 
@@ -1043,6 +1090,14 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
           const list = (stickers[c.id] = stickers[c.id] || []);
           if (portrait) list.push({ file: portrait.file, ...at, ...pl.agent, anim: 'slide' });
           if (txtFile) list.push({ file: txtFile, ...at, ...pl.text, anim: 'fade' });
+        }
+      }
+      for (const c of project.clips) {
+        for (const [k, tx] of ADV.clipTexts(c).entries()) {
+          if (!tx.text.trim()) continue;
+          const img = freeTextImage(tx, project.fmt);
+          const file = await api.saveSticker(session.stream.folder, `text_${c.id}_${k}`, img.url);
+          if (file) (stickers[c.id] = stickers[c.id] || []).push(ADV.textSticker(c, tx, img, file, project.fmt));
         }
       }
       const spec = M.toRenderSpec(project, { video: session.stream.video, output, cam, tracks: session.tracks || {}, post,
@@ -1221,7 +1276,8 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                 <button className="btn ghost sm" onClick={() => setPeek(null)}>✕ Revenir au montage</button>
               </span>
             </div>)}
-          <Preview project={view.project} player={view.player} videoSrc={session.stream.video ? `file:///${session.stream.video}` : null} cam={cam} speech={session.speech}
+          <Preview project={view.project} player={view.player} videoSrc={videoUrl(session.stream.video)} cam={cam} speech={session.speech}
+            adv={advanced && !peek ? { setProject, textSel, setTextSel, select: setSelected } : null}
             camManual={['manual', 'project'].includes(camSource)} portraits={portraits} needPortrait={needPortrait} />
           <div className="transport">
             <button className="btn ghost sm" title="Revenir au début (touche Début)" onClick={() => view.player.setT(0)}>⏮</button>
@@ -1256,6 +1312,9 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
                 Dans le stream : {M.fmtTime(clip.start)} → {M.fmtTime(clip.end)} ({(clip.end - clip.start).toFixed(1)} s)
               </div>
               <ClipBounds project={project} setProject={setProject} clip={clip} speech={session.speech} moments={session.moments} />
+              {advanced && <AdvancedPanel project={project} setProject={setProject} clip={clip} textSel={textSel} setTextSel={setTextSel}
+                now={Math.round((clip.start + (project.clips[player.idx] === clip ? player.local : 0)) * 100) / 100}
+                card={!!M.ytCards(project)[project.clips.indexOf(clip) + 1]} seek={(t) => seekStream(clip, t)} Clock={ClockField} />}
               {(() => {
                 const dead = M.deadTimes(clip, session.speech);
                 if (!dead.length) return null;
@@ -1459,7 +1518,7 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
       </div>
 
       <div onPointerDownCapture={() => peek && setPeek(null)}><Timeline project={project} setProject={setProject} selected={selected} setSelected={setSelected} player={player}
-        speech={session.speech} /></div>
+        speech={session.speech} advanced={advanced} onAdvanced={toggleAdvanced} onText={(id) => { setAdvanced(true); setTextSel(id); }} /></div>
 
       {showTour && tourSteps(EDITOR_TOUR, tourSeen).length > 0 && <Tour steps={tourSteps(EDITOR_TOUR, tourSeen)} onDone={onTourDone} />}
 

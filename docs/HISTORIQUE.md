@@ -1338,3 +1338,24 @@ et une case à cocher choisit « meilleur passage de chaque clip » ou « clips 
   FFmpeg arrêté après 5 min sans avancer).
 - Les messages d'erreur du moteur gardés en mémoire par l'appli sont limités aux derniers 20 000 caractères.
 - Vérifié sans risque : lecture des kills, du score, du chat (erreurs FFmpeg jetées, pas de tuyau qui se remplit).
+- Publication : le tag v0.1.30 n'a jamais donné d'installeur (un test du moteur léger échouait sous Node 22, la version
+  de GitHub ; Node 24 sur le PC de Sky). Test corrigé, même contenu publié en **v0.1.31**.
+
+### 12/12/2026 — « Montage avancé », 1re étape, publiée en **v0.1.32** (Sky : « une option de montage poussé, comme sur CapCut » → « ton conseil »)
+Bouton « 🎬 Montage avancé » à côté des outils de la timeline. Coupé par défaut : l'éditeur simple ne change pas ; le
+choix est gardé. Notre propre présentation, pas une copie de celle de CapCut.
+- **Vitesse** de chaque clip, ×0,25 à ×4. Le clip est fabriqué en temps du live puis accéléré / ralenti d'un bloc
+  (`engine/sklip_engine/advanced.py`) : voix (même hauteur), sous-titres, bulles, effets et bruitages suivent.
+- **Transitions** : fondu enchaîné, fondu au noir, flash, zoom, glissé, flou ; rapide / normale / lente ; « Mettre
+  partout » (sauf teaser et morceaux recollés). Elles ne changent pas la durée du montage. Le fondu enchaîné efface la
+  suite du clip d'avant sur le début du suivant (image figée s'il n'y a pas de suite, jamais le clip déposé d'à côté).
+- **Textes libres** : 6 polices, taille, couleur, contour / fond / ombre, 5 arrivées, début et fin ; on les glisse dans
+  l'aperçu. Attachés au clip : ils le suivent quand on le déplace ou qu'on le coupe. Dessinés en image par l'éditeur :
+  l'aperçu et la vidéo exportée sont identiques.
+- Code : `advanced-model.js` (calculs, partagés avec l'aperçu), `advanced-panel.jsx`, `free-text.js`.
+- Vérifié dans Electron avec le vrai live du 06/12 (lecture ×2 calée, texte déplacé à la souris, fondu), puis export
+  9:16 et 16:9 : 20,0 s pour 20 s prévues, images regardées une à une.
+- **Limite** : un ralenti répète les images (60 images/s) ; dans l'aperçu, le « Glissé » montre un instant de noir entre
+  les deux clips, pas la vidéo exportée.
+- Étapes suivantes annoncées à Sky : images / GIF / vidéos par-dessus, vraie timeline à plusieurs pistes, zooms et
+  mouvements à la main, filtres de couleur.

@@ -155,7 +155,7 @@ function applyStyle(project, prof, { streamDuration } = {}) {
 
 /** Ce que le streamer règle lui-même (pour savoir s'il a retouché le montage). */
 function signature(p) {
-  return JSON.stringify([(p.clips || []).map((c) => [c.start, c.end, c.layout, !!c.teaser]), p.texts, p.volumes, p.fmt]);
+  return JSON.stringify([(p.clips || []).map((c) => [c.start, c.end, c.layout, !!c.teaser, c.speed, c.trans, c.texts]), p.texts, p.volumes, p.fmt]);
 }
 
 /** Teaser au début des nouveaux montages ? Oui par défaut, sauf si le streamer l'enlève presque toujours. */

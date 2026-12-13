@@ -3,6 +3,7 @@
 
 const { isViewerMessage, cleanChatText } = require('../main/chat-bots');
 const FX = require('./effects-model');
+const ADV = require('./advanced-model');
 
 const TRACKS = ['game', 'mic', 'discord', 'music'];
 const TRACK_LABELS = { game: 'Jeu', mic: 'Micro', discord: 'Discord', music: 'Musique' };
@@ -51,6 +52,9 @@ function makeClip(c) {
     chat: c.chat || [],          // bulles du chat : [{ t, user, text, color, badges, start, end, auto }] (temps du stream)
     gameChat: c.gameChat || null, // messages du chat du jeu lus dans l'image : null = pas encore lus ; [{ t, user, text, team }]
     teaser: c.teaser || false,    // morceau du teaser du début (les meilleurs instants en coupes rapides)
+    speed: c.speed || 1,          // montage avancé (advanced-model.js) : vitesse, transition vers le clip suivant, textes
+    trans: c.trans || null,
+    texts: c.texts || [],
     part: c.part || null,         // vidéo YouTube : « game:3 » (partie n° 3) ou « talk » (Just Chatting)
   };
 }
@@ -109,7 +113,7 @@ function setBgm(p, patch) {
   return { ...p, bgm: { on: false, seed: 0, volume: 1, ...(p.bgm || {}), ...patch } };
 }
 
-const totalDuration = (p) => p.clips.reduce((s, c) => s + (c.end - c.start), 0);
+const totalDuration = (p) => p.clips.reduce((s, c) => s + ADV.outDur(c), 0);
 
 // ── Vidéo YouTube (Sky 26/11 et 28/11) ──────────────────────────────────────────────────────────────────────
 // Deux thèmes : « youtube » (best-of du live, 8–15 min) et « youtube_partie » (la meilleure partie, round par
@@ -200,8 +204,11 @@ const setCamZoom = (p, on) => ({ ...p, camZoom: !!on });
 /** Position de début de chaque clip dans le montage final. */
 function clipOffsets(p) {
   let t = 0;
-  return p.clips.map((c) => { const o = t; t += c.end - c.start; return o; });
+  return p.clips.map((c) => { const o = t; t += ADV.outDur(c); return o; });
 }
+
+/** Instant du montage où passe l'instant `t` du stream, dans le clip n° i (un clip accéléré passe plus vite). */
+const atStream = (p, i, t) => clipOffsets(p)[i] + Math.max(0, t - p.clips[i].start) / ADV.speedOf(p.clips[i]);
 
 function updateClip(p, id, patch) {
   return { ...p, clips: p.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)) };
@@ -233,13 +240,15 @@ function trimClip(p, id, edge, delta, speech = null) {
   if (!c) return p;
   let { start, end } = c;
   const maxEnd = p.streamDuration ?? Infinity;
+  const sp = ADV.speedOf(c);
+  const onBeat = (d) => snapDuration(d / sp, p.bpm) * sp;      // la durée FINALE tombe sur le tempo
   if (edge === 'start') {
     start = Math.max(0, Math.min(end - MIN_CLIP, start + delta));
-    if (p.bpm) start = Math.max(0, end - snapDuration(end - start, p.bpm));
+    if (p.bpm) start = Math.max(0, end - onBeat(end - start));
     else if (speech) start = Math.min(end - MIN_CLIP, snapToSpeech(start, 'start', speech));
   } else {
     end = Math.min(maxEnd, Math.max(start + MIN_CLIP, end + delta));
-    if (p.bpm) end = Math.min(maxEnd, start + snapDuration(end - start, p.bpm));
+    if (p.bpm) end = Math.min(maxEnd, start + onBeat(end - start));
     else if (speech) end = Math.min(maxEnd, Math.max(start + MIN_CLIP, snapToSpeech(end, 'end', speech)));
   }
   if (p.parts) ({ start, end } = clampToPart(p, (c.start + c.end) / 2, start, end));
@@ -396,6 +405,8 @@ function splitClip(p, id, at) {
     gameChat: c.gameChat ? c.gameChat.filter((m) => side(m.t) === k) : null,
     subs: c.subs ? c.subs.filter((l) => side(l.start) === k) : null,
     friend: c.friend && side(c.friend.offset) === k ? c.friend : null,
+    texts: (c.texts || []).filter((x) => (k ? x.end > at : x.start < at)),     // à cheval : le texte continue
+    trans: k ? c.trans : null,                                               // la transition reste à la fin
   });
   const clips = p.clips.slice();
   clips.splice(i, 1, part(0), part(1));
@@ -621,11 +632,12 @@ function hookForClips(p) {
   const text = hookOf(p);
   let t = 0;
   return p.clips.map((c, i) => {
+    const sp = ADV.speedOf(c);
     const d = c.end - c.start;
     const a = t;
-    t += d;
+    t += d / sp;
     if (!text || a >= HOOK_DUR) return null;
-    return { text, start: 0, end: round(Math.min(d, HOOK_DUR - a)), first: i === 0 };
+    return { text, start: 0, end: round(Math.min(d, (HOOK_DUR - a) * sp)), first: i === 0 };
   });
 }
 
@@ -634,13 +646,14 @@ function hookForClips(p) {
 function hookCovers(p, idx, local) {
   if (!hookOf(p)) return false;
   const off = clipOffsets(p)[idx];
-  return off != null && off + local < HOOK_DUR;
+  return off != null && off + local / ADV.speedOf(p.clips[idx]) < HOOK_DUR;
 }
 
 /** Images posées sur un clip (bulles, répliques) décalées après la fin du titre accroche. */
 function afterHook(list, hook) {
   if (!list || !list.length || !hook) return list;
-  return list.map((s) => (s.start < hook.end ? { ...s, start: hook.end } : s)).filter((s) => s.end - s.start >= 0.3);
+  // Textes libres : le streamer a choisi leur place et leur moment, on n'y touche pas.
+  return list.map((s) => (!s.free && s.start < hook.end ? { ...s, start: hook.end } : s)).filter((s) => s.free || s.end - s.start >= 0.3);
 }
 
 // ---------- Bruitages (Sky 07/12) ----------
@@ -1063,7 +1076,7 @@ function carryChoices(p, previous) {
     }
     chat = chat.sort((x, y) => x.start - y.start);
     voices = voices.sort((x, y) => x.start - y.start);
-    return { ...c, chat, voices };
+    return { ...c, chat, voices, ...ADV.carryAdvanced(c, olds) };
   });
   const out = { ...p, clips };
   if (previous.texts) out.texts = { ...p.texts, ...previous.texts };
@@ -1406,6 +1419,7 @@ function toRenderSpec(p, { video, output, cam, tracks, musicFile, musicStart, po
   const parts = p.youtube ? clipParts(p.clips) : [];
   const hooks = hookForClips(p);
   const sfx = sfxForClips(p);
+  const cards = p.youtube ? ytCards(p) : null;
   return {
     post: post || null,
     auto_mix: p.autoMix !== false,
@@ -1434,6 +1448,8 @@ function toRenderSpec(p, { video, output, cam, tracks, musicFile, musicStart, po
       hook: hooks[i] || undefined,
       mute_subs: p.texts.subtitles && muteSubs(c).length ? muteSubs(c) : undefined,
       sfx: sfx[i].length ? sfx[i] : undefined,
+      speed: ADV.speedOf(c) !== 1 ? ADV.speedOf(c) : undefined,
+      ...ADV.transitionsForRender(p, i, { cards, camFor: (a) => (a.cam && cam ? clipCam(a, cam, camManual) : null) }),
       fade: c.teaser || p.youtube ? 0 : undefined })),        // teaser, YouTube : coupes franches, sans fondu au noir
   };
 }
@@ -1449,7 +1465,7 @@ function fmtTime(s) {
 module.exports = {
   clipGame, teamOf, whoSays, mateText, rankTeam, discordGuess, speakerMate, applySpeakers, learnPote, poteOfSpeaker,
   TRACKS, TRACK_LABELS, DEFAULT_VOLUMES, LAYOUTS, MIN_CLIP,
-  clipCam, shownLayout, normName, poteOf, voicesCount, setAllVoices, clipOfMoment, toggleMoment, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
+  clipCam, shownLayout, normName, poteOf, voicesCount, setAllVoices, clipOfMoment, toggleMoment, dropBrokenSubs, blurryFull, createProject, totalDuration, clipOffsets, atStream, moveClip, trimClip, addMoment, peekProject, removeClip, updateClip,
   snapToSpeech, fitToSentences, cutsSentence, reactionStatusText,
   LONG_THEMES, ALL_THEME, isAutoLength, YT_CARD, YT_OUTRO, isLongTheme, asYoutube, exportDuration, clipParts, ytCards, setCamZoom,
   momentWindow, splitClip, cutPassage, deadTimes, removeDeadTimes, idleSpans, tightenProject, tightSeconds, isTight, untighten,

@@ -78,7 +78,7 @@ export function CamEditor({ videoSrc, time, cam, detected, onApply, onAuto, onNo
 }
 
 /** La vraie webcam dans l'aperçu (découpée dans la vidéo du stream), comme à l'export. */
-export function CamCrop({ src, cam, time, playing, boxRatio, full = false, focus = null, upcoming = [] }) {
+export function CamCrop({ src, cam, time, playing, boxRatio, full = false, focus = null, upcoming = [], rate = 1 }) {
   // Comme FFmpeg : la webcam remplit la case (on coupe ce qui dépasse), sans être déformée,
   // centrée sur le visage s'il est connu (« Cam en grand »), sinon au milieu.
   const camRatio = (cam.w * 16) / (cam.h * 9);
@@ -90,7 +90,7 @@ export function CamCrop({ src, cam, time, playing, boxRatio, full = false, focus
   return (
     <div className={'pv-cam real' + (full ? ' full' : '')}>
       <div className="cam-inner" style={inner}>
-        <BufferedVideo src={src} time={time} playing={playing} upcoming={upcoming} style={{ width: `${100 / cam.w}%`,
+        <BufferedVideo src={src} time={time} playing={playing} upcoming={upcoming} rate={rate} style={{ width: `${100 / cam.w}%`,
           height: `${100 / cam.h}%`, left: `${(-cam.x / cam.w) * 100}%`, top: `${(-cam.y / cam.h) * 100}%` }} />
       </div>
     </div>

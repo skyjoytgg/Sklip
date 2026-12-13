@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 
+from .advanced import out_duration
 from .moments import Clip, Moment, moments_to_clips
 
 # ---------- Choix des moments ----------
@@ -550,7 +551,7 @@ def timeline(clips: list, cards: bool) -> list[float]:
     for i, c in enumerate(clips):
         t += CARD_DUR if has_card(clips, i, cards) else 0.0
         out.append(round(t, 2))
-        t += c.end - c.start
+        t += out_duration(c)
     return out
 
 
@@ -590,7 +591,7 @@ def chapters(clips: list, cards: bool) -> list[tuple[float, str]]:
             name = f"Partie {n}" + (f" : {', '.join(top)}" if top else "")
         out.append((round(t, 2), name))
     out[0] = (0.0, out[0][1])
-    total = starts[-1] + clips[-1].end - clips[-1].start
+    total = starts[-1] + out_duration(clips[-1])
     if len(out) < 3:                               # une seule partie : un chapitre par gros moment
         head = out[0]
         tail = out[-1] if len(out) > 1 and groups[-1][0] == "fin" else None

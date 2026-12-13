@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 
 from .ffrun import run_guarded
 from .overlays import Word, build_ass, ass_filter, transcribe
+from . import advanced
 from . import sfx
 from . import mixing
 
@@ -88,6 +90,9 @@ class RenderClip:
     hook: dict | None = None                      # titre accroche sur ce clip : {text, start, end, first} (temps du clip)
     sfx: list = field(default_factory=list)       # bruitages : [{kind, t, from}] (temps du clip ; from : s sautées du son)
     mute_subs: list = field(default_factory=list) # [[début, fin]] (temps du clip) : pas de sous-titres (réplique d'un mate)
+    speed: float = 1.0                            # montage avancé : 0.25 à 4 (voir advanced.py)
+    trans_in: dict | None = None                  # transition avec le clip d'avant : {type, dur, tail?} (temps final)
+    trans_out: dict | None = None                 # transition avec le clip d'après : {type, dur}
 
 
 @dataclass
@@ -166,6 +171,8 @@ STICKER_FADE_IN, STICKER_FADE_OUT, STICKER_SLIDE = 0.15, 0.2, 0.25
 def sticker_filter(inp: str, s: dict, k: int, last: str) -> tuple[str, str]:
     """Image PNG (transparente) posée sur [last] de s["start"] à s["end"] (s, temps du clip), à (x, y) en pixels de
     l'image finale, largeur s["w"]. anim : "fade" (apparition en fondu) ou "slide" (arrive par la droite)."""
+    if s.get("free"):                              # texte libre du montage avancé
+        return advanced.free_text_filter(inp, s, k, last)
     a, b = float(s["start"]), float(s["end"])
     x, y, w = int(s["x"]), int(s["y"]), _even(float(s["w"]))
     out_t = max(a, b - STICKER_FADE_OUT)
@@ -241,12 +248,14 @@ def effects_filter(effects: list, w: int, h: int) -> str:
 def video_filter(fmt: str, layout: str, src_w: int, src_h: int, cam: Rect | None, fps: int,
                  dur: float, fade: float, post: str = "", friend: dict | None = None,
                  friend_input: str | None = None, friend_delay: float = 0.0, focus: tuple | None = None,
-                 stickers: list | None = None, zooms: list | None = None, effects: list | None = None) -> str:
+                 stickers: list | None = None, zooms: list | None = None, effects: list | None = None,
+                 fade_in: bool = True, fade_out: bool = True) -> str:
     """Graphe vidéo pour un clip. Entrée [0:v], sortie [v]. `post` : filtre ajouté après la mise en page
     (ex. incrustation des sous-titres). `friend` : réaction d'un pote (entrée `friend_input`)."""
     tail = [post] if post else []
     if fade > 0 and dur > 2 * fade:
-        tail += [f"fade=t=in:st=0:d={fade}", f"fade=t=out:st={dur - fade:.3f}:d={fade}"]
+        tail += [f"fade=t=in:st=0:d={fade}"] if fade_in else []
+        tail += [f"fade=t=out:st={dur - fade:.3f}:d={fade}"] if fade_out else []
     base = _layout(fmt, layout, src_w, src_h, cam, fps, focus, effects)
     last = "[lay]"
     if zooms and cam is not None and fmt == "16x9":
@@ -403,10 +412,43 @@ def _clip_cmd(spec: MontageSpec, clip: RenderClip, src: dict, out: str, enc: str
     vf = video_filter(spec.fmt, clip.layout, src["width"], src["height"], cam, spec.fps, dur, vfade,
                       post=ass_filter(ass_file) if ass_file else "", friend=clip.friend if friend_input else None,
                       friend_input=friend_input, friend_delay=friend_delay, focus=clip.focus, stickers=stickers,
-                      zooms=zooms, effects=clip.effects)
+                      zooms=zooms, effects=clip.effects, fade_in=not clip.trans_in, fade_out=not clip.trans_out)
+    speed = advanced.speed_of(clip)
+    if speed != 1 or clip.trans_in or clip.trans_out:
+        # Montage avancé : le clip terminé (temps du live) est accéléré / ralenti d'un bloc, puis les transitions.
+        final = advanced.out_duration(clip)
+        tail = None
+        if clip.trans_in and clip.trans_in.get("type") == "fondu" and clip.trans_in.get("tail"):
+            cmd, chain, tail = _tail_input(spec, clip, src, cmd)
+            vf += ";" + chain
+        w, h = (1920, 1080) if spec.fmt == "16x9" else (1080, 1920)
+        vf = vf.replace("[v]", "[vsrc]") + ";" + advanced.finish_video(
+            "[vsrc]", "[v]", final, speed, spec.fps, w, h, clip.trans_in, clip.trans_out, tail)
+        if speed != 1:
+            audio_parts[-1] = audio_parts[-1].removesuffix("[a]") + "[asrc]"
+            audio_parts.append(f"[asrc]{advanced.tempo_filter(speed)},apad,atrim=0:{final:.3f}[a]")
     cmd += ["-filter_complex", vf + ";" + ";".join(audio_parts), "-map", "[v]", "-map", "[a]",
             *encoder_args(enc), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", out]
     return cmd
+
+
+def _tail_input(spec: MontageSpec, clip: RenderClip, src: dict, cmd: list[str]) -> tuple[list[str], str, str]:
+    """Fondu enchaîné : la suite du clip d'avant (même mise en page), à effacer sur le début de celui-ci.
+    tail = {end, room, layout, cam, focus, speed}. `room` : secondes disponibles après sa fin (0 : image figée)."""
+    t, d = clip.trans_in["tail"], float(clip.trans_in["dur"])
+    sp = min(advanced.SPEED_MAX, max(advanced.SPEED_MIN, float(t.get("speed") or 1)))
+    back = advanced.TAIL_BACK
+    length = back + min(float(t.get("room") or 0), d * sp)
+    n = cmd.count("-i")
+    cmd = cmd + ["-ss", f"{max(0.0, float(t['end']) - back):.3f}", "-t", f"{length:.3f}", "-i", spec.video]
+    cam = Rect(*(float(t["cam"][k]) for k in "xywh")) if t.get("cam") else spec.cam
+    focus = (float(t["focus"]["x"]), float(t["focus"]["y"])) if t.get("focus") else None
+    lay = _layout(spec.fmt, t.get("layout", "cam_top"), src["width"], src["height"], cam, spec.fps, focus)
+    # Étiquettes à part : le clip lui-même utilise déjà les mêmes.
+    lay = re.sub(r"\[(?!0:v\])(\w+)\]", r"[q_\1]", lay).replace("[0:v]", f"[{n}:v]").replace("[q_lay]", "")
+    chain = (f"{lay},setpts=(PTS-STARTPTS)/{sp:.5f},fps={spec.fps},"
+             f"tpad=stop_mode=clone:stop_duration={d:.3f},trim=0:{d:.3f}[qtail]")
+    return cmd, chain, "[qtail]"
 
 
 MIC_GATE_LEAD = 0.12        # s gardées avant une phrase (l'attaque du premier mot)
@@ -439,7 +481,7 @@ def live_music_ranges(spec: MontageSpec) -> list[tuple[float, float]]:
         return []   # sans piste musique séparée, on ne sait pas isoler la musique du live
     out, t = [], 0.0
     for c in spec.clips:
-        d = c.end - c.start
+        d = advanced.out_duration(c)
         if {**DEFAULT_VOLUMES, **spec.volumes, **c.volumes}.get("music", 0) > 0:
             out.append((round(t, 3), round(t + d, 3)))
         t += d
@@ -500,7 +542,7 @@ PARALLEL = 2                 # clips préparés en même temps à l'export (au-d
 
 def montage_duration(spec: MontageSpec) -> float:
     """Durée de la vidéo finale : les clips, plus les écrans de transition et la fin de la vidéo YouTube."""
-    total = sum(c.end - c.start for c in spec.clips)
+    total = sum(advanced.out_duration(c) for c in spec.clips)
     if spec.cards or spec.outro:
         from . import youtube
         total += youtube.CARD_DUR * sum(1 for i in range(len(spec.clips)) if youtube.has_card(spec.clips, i, spec.cards))

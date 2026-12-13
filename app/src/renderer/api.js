@@ -94,7 +94,7 @@ const mock = (() => {
     compilCleanup: async () => ({ freed: 9e8, count: 1, total: 5e8, items: [{ size: 5e8, exported: false, title: 'Mes clips du 08/12' }] }),
     analyzeVideo: async () => ({ folder: 'demo' }),
     reanalyze: async () => { await new Promise((r) => setTimeout(r, 1500)); return { folder: 'demo' }; },
-    appVersion: async () => '0.1.31',
+    appVersion: async () => '0.1.32',
     // Aperçu : localStorage demoUpdate = {"status":"ready","version":"0.1.18"} pour voir le bandeau.
     updateState: async () => { try { return JSON.parse(localStorage.getItem('demoUpdate') || 'null') || { status: 'idle' }; } catch { return { status: 'idle' }; } },
     updateInstall: async () => { window.alert('Aperçu : Sklip redémarrerait sur la nouvelle version.'); return true; },
@@ -105,7 +105,9 @@ const mock = (() => {
     analysisResume: async () => null,
     analysisDropInterrupted: async () => true,
     analysisStatus: async () => { try { const d = JSON.parse(localStorage.getItem('demoAnalysis') || 'null'); if (d) return { ...d, startedAt: Date.now() - d.ago * 1000 }; } catch { /* aperçu */ } return { running: false }; },
-    editorSession: async (_f, theme) => ({ ...DEMO_SESSION, theme: theme || 'kills', themes: ['kills', 'drole'] }),
+    editorSession: async (_f, theme) => ({ ...DEMO_SESSION, theme: theme || 'kills', themes: ['kills', 'drole'],
+      // Aperçu : localStorage demoVideo = adresse d'une vidéo pour voir l'éditeur avec de vraies images.
+      ...(localStorage.getItem('demoVideo') ? { stream: { ...DEMO_SESSION.stream, video: localStorage.getItem('demoVideo') } } : {}) }),
     sessionRetarget: async (_f, theme, seconds) => {
       await new Promise((r) => setTimeout(r, 600));
       return { ...DEMO_SESSION, theme: theme || 'kills', themes: ['kills', 'drole'], target: seconds, project: null };

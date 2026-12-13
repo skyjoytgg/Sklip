@@ -13,7 +13,7 @@ const NEAR = 0.3;          // s : écart toléré entre la vidéo et le temps du
  * `stallRef` (option) : reçoit une fonction qui dit si la vidéo affichée attend encore ses images (le chrono
  * du montage s'arrête alors, au lieu de partir devant et de relancer une recherche).
  */
-export function BufferedVideo({ src, time, playing, upcoming = [], muted = true, stallRef = null, style = {} }) {
+export function BufferedVideo({ src, time, playing, upcoming = [], muted = true, stallRef = null, style = {}, rate = 1 }) {
   const refs = useRef([]);
   const [active, setActive] = useState(0);
   useEffect(() => {
@@ -26,6 +26,7 @@ export function BufferedVideo({ src, time, playing, upcoming = [], muted = true,
       else vids[a].currentTime = time;
     }
     const cur = vids[a];
+    if (cur.playbackRate !== rate) cur.playbackRate = rate;       // clip accéléré / ralenti
     if (playing && cur.paused) cur.play().catch(() => {});
     if (!playing && !cur.paused) cur.pause();
     // Les autres lecteurs : en pause, au début des prochains clips (sans relancer une recherche déjà faite).

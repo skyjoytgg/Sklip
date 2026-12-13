@@ -16,6 +16,8 @@ export const EDITOR_TOUR = [
     text: "Tu marches 10 s entre deux kills ? Place la barre rouge au début du passage, clique « ✂ Enlever un passage » (touche X), avance la barre rouge à la fin, puis « ✂ Enlever jusqu'ici ». Le passage part, le clip reste collé. Sous chaque clip, l'heure du stream où il commence. Sur un multi-kill, le bouton « ⏩ Enlever les temps morts » du clip sélectionné le fait tout seul." },
   { target: 'timeline', since: 4, title: 'Le teaser et la molette',
     text: "Le clip violet « ⚡ Teaser » au début : les meilleurs instants en coupes rapides (3 s), pour accrocher. Le clip entier est rejoué plus loin. Fais tourner la molette pour défiler, Ctrl + molette pour zoomer." },
+  { target: 'advanced-btn', since: 8, title: 'Montage avancé',
+    text: "Envie d'aller plus loin ? « 🎬 Montage avancé » ajoute à droite, pour le clip sélectionné : la vitesse (ralenti ou accéléré), une transition vers le clip suivant (fondu, zoom, glissé…) et des textes que tu glisses où tu veux dans l'aperçu. Les petits « + » entre les clips ajoutent une transition. Re-clique pour revenir à l'éditeur simple : tes réglages restent." },
   { target: 'preview', title: "L'aperçu",
     text: 'Regarde ton montage ici. Barre espace pour lire ou mettre en pause. Clique dans la timeline pour te placer à un endroit.' },
   { target: 'props', title: 'Le clip sélectionné',
@@ -55,7 +57,7 @@ export const EDITOR_TOUR = [
 ];
 
 /** Version du tuto : les étapes `since` plus récentes que ce qu'a vu le streamer lui sont montrées seules. */
-export const TOUR_VERSION = 7;
+export const TOUR_VERSION = 8;
 export function tourSteps(steps, seen) {
   return seen ? steps.filter((s) => (s.since || 1) > seen).map((s) => ({ ...s, title: `Nouveau : ${s.title}` })) : steps;
 }
