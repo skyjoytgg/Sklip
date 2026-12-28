@@ -48,7 +48,7 @@ test('titre du stream', () => {
 test('session de l\'éditeur pour un thème', () => {
   const s = { title: 'T', duration: 100, video: 'v.mkv', folder: 'f', target: 30, themes: ['kills', 'drole'],
     moments: [{ type: 'kill', t: 10 }], clips: { kills: [{ start: 6, end: 12 }], drole: [] } };
-  const e = p.editorSession(s, 'drole', { cam: { x: 0, y: 0, w: 0.2, h: 0.3, enabled: true } });
+  const e = p.editorSession(s, 'drole', { cam: { x: 0, y: 0, w: 0.2, h: 0.3, enabled: true, auto: false } });
   assert.equal(e.theme, 'drole');
   assert.deepEqual(e.clips, []);
   assert.deepEqual(e.cam, { x: 0, y: 0, w: 0.2, h: 0.3 });
@@ -60,7 +60,19 @@ test('webcam : trouvée toute seule, sinon réglage manuel', () => {
   const det = { x: 0.03, y: 0.05, w: 0.22, h: 0.22, confidence: 0.9 };
   const manual = { x: 0.7, y: 0.7, w: 0.3, h: 0.3, enabled: true };
   assert.deepEqual(p.pickCam({ ...manual, auto: true }, det), { cam: { x: 0.03, y: 0.05, w: 0.22, h: 0.22 }, source: 'auto' });
-  assert.deepEqual(p.pickCam({ ...manual, auto: true }, null), { cam: { x: 0.7, y: 0.7, w: 0.3, h: 0.3 }, source: 'auto_failed' });
+  assert.deepEqual(p.pickCam({ ...manual, auto: true }, null), { cam: null, source: 'auto_failed' });
+  // Pas trouvée dans l'image mais OBS était relié : la scène de jeu montrée le plus longtemps.
+  const seg = (start, end, x, type = 'jeu') => ({ start, end, type, cam: { x, y: 0.1, w: 0.2, h: 0.2 } });
+  const obs = p.obsCam([seg(0, 50, 0.1), seg(50, 200, 0.7), seg(200, 240, 0.1), seg(240, 900, 0.4, 'discussion'), { start: 0, end: 9, type: 'jeu', cam: null }]);
+  assert.deepEqual(p.pickCam({ ...manual, auto: true }, null, obs), { cam: { x: 0.7, y: 0.1, w: 0.2, h: 0.2 }, source: 'obs' });
+  assert.equal(p.obsCam(null), null);
+  // Coin choisi dans le tuto : à peu près seulement, la webcam trouvée passe devant (pote, 28/12).
+  const corner = { x: 1 - 0.22, y: 0, w: 0.22, h: 0.22 * (16 / 9) * (3 / 4), enabled: true, auto: false };
+  assert.equal(p.pickCam(corner, det).source, 'auto');
+  assert.equal(p.pickCam(corner, null, obs).source, 'obs');
+  assert.deepEqual(p.pickCam(corner, null), { cam: { x: corner.x, y: 0, w: 0.22, h: corner.h }, source: 'manual' });
+  // Cadre placé dans l'éditeur (arrondi), même collé au coin : jamais remplacé.
+  assert.equal(p.pickCam({ x: 0.78, y: 0, w: 0.22, h: 0.2933, enabled: true, auto: false }, det).source, 'manual');
   assert.deepEqual(p.pickCam({ ...manual, auto: false }, det), { cam: { x: 0.7, y: 0.7, w: 0.3, h: 0.3 }, source: 'manual' });
   assert.deepEqual(p.pickCam({ ...manual, enabled: false }, det), { cam: null, source: 'none' });
 });

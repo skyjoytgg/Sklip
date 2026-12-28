@@ -1,7 +1,9 @@
+import os
+
 import numpy as np
 import pytest
 
-from sklip_engine.camdetect import H, W, change_map, edge_maps, find_cam_rect
+from sklip_engine.camdetect import H, W, change_map, edge_maps, find_cam_rect, _iou
 
 
 def _frames(cam=None, n=24, seed=1, hud=True):
@@ -85,3 +87,43 @@ def test_webcam_avec_cadre_pres_du_coin():
     assert r is not None
     for k, v in zip("xywh", (0.027, 0.056, 0.223, 0.219)):
         assert r[k] == pytest.approx(v, abs=0.006), (k, r)
+
+
+@pytest.mark.parametrize("case", [44, 50, 80, 112])
+def test_webcam_ailleurs_ou_autre_forme(case):
+    """Potes (28/12) : vraie webcam recollée ailleurs sur de vraies images de jeu (en haut à droite et en bas à droite
+    en hauteur, à gauche au milieu, très grande). L'ancienne recherche se trompait sur les quatre."""
+    d = np.load(os.path.join(os.path.dirname(__file__), "data", "cam-places.npz"))
+    r = find_cam_rect(d[f"c{case}"].astype(np.float32), d[f"x{case}"].astype(np.float32) * 4,
+                      d[f"y{case}"].astype(np.float32) * 4)
+    assert r is not None
+    true = dict(zip("xywh", (float(v) for v in d[f"t{case}"])))
+    assert _iou(r, true) >= 0.85, (r, true)              # ancienne recherche : 0,32 à 0,57
+
+
+def test_scene_qui_change():
+    """La webcam n'est là que pendant les deux premiers tiers du stream : trouvée quand même, jamais inventée."""
+    from sklip_engine.camdetect import find_cam
+    cam = (0.75, 0.70, 0.22, 0.28)
+    fr = np.concatenate([_frames(cam, n=24), _frames(None, n=8, seed=5)])
+    r = find_cam(fr)
+    assert r is not None and r["x"] == pytest.approx(0.75, abs=0.02) and r["y"] == pytest.approx(0.70, abs=0.02)
+    assert find_cam(_frames(None, n=32, seed=6)) is None
+
+
+def test_chercher_de_nouveau(tmp_path, monkeypatch):
+    """« Trouver ma webcam » : l'ancien cache est ignoré ; si rien n'est trouvé, l'ancienne position reste."""
+    import json
+
+    from sklip_engine import analyze, camdetect
+    (tmp_path / ".sklip").mkdir()
+    old, new = {"x": 0.0, "y": 0.0, "w": 0.2, "h": 0.2}, {"x": 0.7, "y": 0.7, "w": 0.2, "h": 0.2}
+    (tmp_path / ".sklip" / "cam.json").write_text(json.dumps({"cam": old}))
+    f = tmp_path / "session.json"
+    f.write_text(json.dumps({"video": "v.mkv", "duration": 100, "cam_detected": old}))
+    monkeypatch.setattr(camdetect, "detect_cam", lambda *a: None)
+    assert analyze.find_cam_again(str(tmp_path)) is None
+    assert json.loads(f.read_text())["cam_detected"] == old
+    monkeypatch.setattr(camdetect, "detect_cam", lambda *a: new)
+    assert analyze.find_cam_again(str(tmp_path)) == new
+    assert json.loads(f.read_text())["cam_detected"] == new

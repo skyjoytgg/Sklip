@@ -3,7 +3,8 @@ import { BufferedVideo } from './buffered-video.jsx';
 
 const SOURCES = {
   auto: 'trouvée automatiquement',
-  auto_failed: 'pas trouvée : réglage de base utilisé',
+  auto_failed: 'pas trouvée : clique pour la placer',
+  obs: 'position donnée par OBS',
   manual: 'réglée à la main',
   none: 'pas de webcam',
   project: 'réglée à la main pour ce stream',
@@ -17,9 +18,19 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
  * Fenêtre « Webcam » : une image du stream, et un rectangle à déplacer / redimensionner à la souris.
  * Rien n'est appliqué tant qu'on n'a pas validé.
  */
-export function CamEditor({ videoSrc, time, cam, detected, onApply, onAuto, onNone, onClose }) {
+export function CamEditor({ videoSrc, time, cam, detected, onApply, onAuto, onSearch, onNone, onClose }) {
   const [rect, setRect] = useState(cam || detected || { x: 0.03, y: 0.05, w: 0.22, h: 0.22 });
   const [remember, setRemember] = useState(false);
+  const [search, setSearch] = useState('');          // '' | 'busy' | message
+  // Recherche refaite dans la vidéo : le cadre se pose sur la webcam trouvée, il reste à valider.
+  const find = async () => {
+    setSearch('busy');
+    try {
+      const r = await onSearch();
+      if (r) setRect({ x: r.x, y: r.y, w: r.w, h: r.h });
+      setSearch(r ? '✓ Webcam trouvée : vérifie le cadre puis clique sur Valider.' : 'Pas trouvée : place le cadre à la main.');
+    } catch { setSearch('La recherche a échoué : place le cadre à la main.'); }
+  };
   const box = useRef(null);
   const drag = useRef(null);
   const videoRef = useRef(null);
@@ -66,6 +77,12 @@ export function CamEditor({ videoSrc, time, cam, detected, onApply, onAuto, onNo
         </div>
         <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           Garder ce réglage pour mes prochains streams (sinon : seulement ce stream)</label>
+        {onSearch && (
+          <div className="row">
+            <button className="btn ghost sm" onClick={find} disabled={search === 'busy'}>
+              {search === 'busy' ? 'Recherche dans la vidéo…' : '🔍 Trouver ma webcam'}</button>
+            {search && search !== 'busy' && <span className="note">{search}</span>}
+          </div>)}
         <div className="row modal-actions">
           <button className="btn" onClick={() => onApply(round(rect), remember)}>Valider</button>
           {detected && <button className="btn ghost" onClick={onAuto}>Automatique</button>}

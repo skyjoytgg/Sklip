@@ -83,7 +83,7 @@ test('éditeur : les clips déposés gardent leur place, sans la webcam des rég
   assert.deepStrictEqual(pipeline.editorSession({ ...s, compil_overlaps: ov }, 'compil', { cam }).overlaps, ov);
   const found = pipeline.editorSession({ ...s, cam_detected: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } }, 'compil', { cam });
   assert.deepStrictEqual(found.cam, { x: 0.1, y: 0.1, w: 0.2, h: 0.2 });    // webcam vue dans les clips : gardée
-  assert.notStrictEqual(pipeline.editorSession({ ...s, parts: undefined }, 'compil', { cam }).cam, null);   // live : comme avant
+  assert.notStrictEqual(pipeline.editorSession({ ...s, parts: undefined }, 'compil', { cam: { ...cam, auto: false } }).cam, null);   // live : webcam placée à la main
 });
 
 test('clips ajoutés à un montage retouché : à la fin, les retouches restent', () => {

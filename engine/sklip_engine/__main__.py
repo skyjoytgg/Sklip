@@ -302,6 +302,12 @@ def cmd_focus(p):
     return {"focus": clip_focus(p["video"], p["cam"], float(p["start"]), float(p["end"]))}
 
 
+def cmd_find_cam(p):
+    """Éditeur : chercher de nouveau la webcam d'un live déjà analysé → {cam} ou {cam: null}."""
+    from .analyze import find_cam_again
+    return {"cam": find_cam_again(p["folder"])}
+
+
 def cmd_thumb(p):
     """Miniature d'un live (une image de la vidéo, 320 px de large). La vidéo est seulement lue."""
     import subprocess
@@ -354,6 +360,7 @@ COMMANDS = {
     "scan-chunk": cmd_scan_chunk,
     "thumb": cmd_thumb,
     "focus": cmd_focus,
+    "find-cam": cmd_find_cam,
     "music-scan": cmd_music_scan,
 }
 

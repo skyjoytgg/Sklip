@@ -1552,6 +1552,8 @@ export function Editor({ session, onBack, onTheme, onRetarget, showTour, tourSee
             await api.updateSettings({ cam: { enabled: true, auto: true } });
             setCamOpen(false);
           }}
+          onSearch={session.stream.video && session.stream.folder && !session.parts
+            ? async () => (await api.engine('find-cam', { folder: session.stream.folder })).cam : null}
           onNone={() => { setProject({ ...project, cam: { enabled: false } }); setCamOpen(false); }}
           onClose={() => setCamOpen(false)} />
       )}

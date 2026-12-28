@@ -53,12 +53,36 @@ function streamTitle(twitchTitle, date = new Date()) {
 }
 
 /** Session du moteur → données de l'éditeur pour un thème. */
-/** Webcam à utiliser : celle trouvée dans ce stream (auto), sinon le réglage manuel, sinon aucune. */
-function pickCam(cam, detected) {
+/** Webcam des scènes de jeu d'après OBS (celle montrée le plus longtemps), ou null. */
+function obsCam(segments) {
+  const total = new Map();
+  for (const s of segments || []) {
+    if (!s.cam || s.type !== 'jeu') continue;
+    const k = ['x', 'y', 'w', 'h'].map((c) => Number(s.cam[c]).toFixed(3)).join();
+    const t = total.get(k) || { cam: s.cam, dur: 0 };
+    t.dur += (s.end - s.start) || 0;
+    total.set(k, t);
+  }
+  return [...total.values()].sort((a, b) => b.dur - a.dur).map((t) => t.cam)[0] || null;
+}
+
+/** Coin choisi dans le tuto (onboarding.jsx, camFor) : collé pile au coin, taille calculée. C'est une indication
+ * à peu près, pas un cadre placé à la main dans l'éditeur (arrondi, au bord près). */
+function isCorner(c) {
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  return (near(c.x, 0) || near(c.x + c.w, 1)) && (near(c.y, 0) || near(c.y + c.h, 1)) && near(c.h, Math.min(0.6, c.w * 4 / 3));
+}
+
+/** Webcam à utiliser : celle trouvée dans ce stream (auto), sinon celle d'OBS, sinon aucune. Le rectangle des
+ * réglages ne sert que s'il a été placé à la main : c'est l'emplacement de Sky, faux chez les potes (28/12). */
+function pickCam(cam, detected, fromObs = null) {
   const rect = (c) => ({ x: c.x, y: c.y, w: c.w, h: c.h });
   if (!cam || cam.enabled === false) return { cam: null, source: 'none' };
-  if (cam.auto !== false && detected) return { cam: rect(detected), source: 'auto' };
-  return { cam: rect(cam), source: cam.auto !== false ? 'auto_failed' : 'manual' };
+  const corner = cam.auto === false && isCorner(cam);
+  if ((cam.auto !== false || corner) && detected) return { cam: rect(detected), source: 'auto' };
+  if (corner && fromObs) return { cam: rect(fromObs), source: 'obs' };
+  if (cam.auto !== false) return fromObs ? { cam: rect(fromObs), source: 'obs' } : { cam: null, source: 'auto_failed' };
+  return { cam: rect(cam), source: 'manual' };
 }
 
 // Règles des rires / cris du moteur (engine/sklip_engine/analyze.py, VOICE_VERSION) : 3 = 07/12, moins de faux.
@@ -70,7 +94,7 @@ function editorSession(session, theme, { cam, tracks } = {}) {
   const th = session.clips[theme] ? theme : session.themes[0];
   // Clips déposés (Medal…) : pas la webcam des réglages (elle est placée pour l'image du live), seulement celle
   // trouvée dans les clips.
-  const picked = session.parts && !session.cam_detected ? { cam: null, source: 'none' } : pickCam(cam, session.cam_detected);
+  const picked = session.parts && !session.cam_detected ? { cam: null, source: 'none' } : pickCam(cam, session.cam_detected, obsCam(session.segments));
   return {
     stream: { title: session.title, duration: session.duration, video: session.video, folder: session.folder },
     parts: session.parts || null,
@@ -87,5 +111,5 @@ function editorSession(session, theme, { cam, tracks } = {}) {
   };
 }
 
-module.exports = { pickCam, markerMoments, readPendingTwitch, pickTwitchData, twitchExtras, streamTitle, editorSession,
+module.exports = { pickCam, obsCam, markerMoments, readPendingTwitch, pickTwitchData, twitchExtras, streamTitle, editorSession,
   needsVoiceRefresh, VOICE_V };

@@ -18,6 +18,7 @@ SAMPLES = 24
 MIN_AREA, MAX_AREA = 0.008, 0.30
 MIN_FILL = 0.72              # la zone calme remplit au moins 72 % de son rectangle
 ASPECT = (0.6, 3.0)          # largeur / hauteur (webcam 4:3, 16:9, carrée…)
+SOLID = 3.0                  # un côté de webcam est net d'un bout à l'autre (3 fois le bord ordinaire)
 FRAME_EDGE = 5.0             # bord 5 fois plus net que la plupart des bords : un cadre dessiné
 WEBCAM_ASPECT = (1.1, 2.0)   # les plus courantes (16:9, 4:3, un peu rognées) : petit avantage
 
@@ -83,14 +84,15 @@ def _peaks(profile: np.ndarray, lo: int, hi: int, k: int = 8) -> list[int]:
 def find_cam_rect(change: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> dict | None:
     """Le rectangle bordé de bords permanents, calme dedans et agité autour. {x, y, w, h, confidence} ou None."""
     h, w = change.shape
-    ref_edge = float(np.percentile(np.concatenate([gx.ravel(), gy.ravel()]), 90)) + 1e-6
+    ref_edge = max(1.0, float(np.percentile(np.concatenate([gx.ravel(), gy.ravel()]), 90)))
     agitated = float(np.median(change)) + 1e-6
     best = None
     for sx0, sy0, sx1, sy1 in _seeds(change):
-        mx, my = int(0.25 * (sx1 - sx0)) + 4, int(0.25 * (sy1 - sy0)) + 4
+        # Loin autour de la zone calme : souvent elle n'est qu'une moitié de la webcam (le streamer bouge dans l'autre).
+        mx, my = int(0.9 * (sx1 - sx0)) + 4, int(0.9 * (sy1 - sy0)) + 4
         # Candidats : les bords permanents les plus forts autour de la zone calme, ses propres bords, ceux de l'image.
-        xs = sorted(set(_peaks(gx[sy0:sy1].mean(axis=0), sx0 - mx, sx1 + mx) + [0, w - 1, sx0, sx1 - 1]))
-        ys = sorted(set(_peaks(gy[:, sx0:sx1].mean(axis=1), sy0 - my, sy1 + my) + [0, h - 1, sy0, sy1 - 1]))
+        xs = sorted(set(_peaks(gx[sy0:sy1].mean(axis=0), sx0 - mx, sx1 + mx, 12) + [0, w - 1, sx0, sx1 - 1]))
+        ys = sorted(set(_peaks(gy[:, sx0:sx1].mean(axis=1), sy0 - my, sy1 + my, 12) + [0, h - 1, sy0, sy1 - 1]))
         for x0 in xs:
             for x1 in xs:
                 bw = x1 - x0
@@ -101,6 +103,9 @@ def find_cam_rect(change: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> dict | 
                         bh = y1 - y0
                         if bh < 0.06 * h or not (MIN_AREA <= bw * bh / (w * h) <= MAX_AREA)                                 or not (ASPECT[0] <= bw / bh <= ASPECT[1]):
                             continue
+                        solid = _solid(gx, gy, x0, y0, x1, y1, ref_edge)
+                        if solid < 0.12:
+                            continue
                         sc = _rect_score(change, gx, gy, x0, y0, x1, y1, ref_edge, agitated)
                         if not sc:
                             continue
@@ -108,7 +113,11 @@ def find_cam_rect(change: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> dict | 
                         # un bord intérieur (étagère, mur) donnerait un rectangle trop petit.
                         inter = max(0, min(x1, sx1) - max(x0, sx0)) * max(0, min(y1, sy1) - max(y0, sy0))
                         cover = inter / ((sx1 - sx0) * (sy1 - sy0))
-                        total = sc[0] * (0.3 + cover) * _aspect_bonus(bw / bh)
+                        total = sc[0] * solid * (0.6 + 0.7 * cover) * _aspect_bonus(bw / bh)
+                        if best is not None and total <= best[0]:
+                            continue
+                        if not WEBCAM_ASPECT[0] <= bw / bh <= WEBCAM_ASPECT[1] and _crossed(gy, x0, y0, x1, y1, ref_edge):
+                            total *= 0.5
                         if best is None or total > best[0]:
                             best = (total, x0, y0, x1, y1, sc[1])
     if best is None or best[0] < 0.8:
@@ -120,8 +129,54 @@ def find_cam_rect(change: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> dict | 
 
 def _aspect_bonus(ratio: float) -> float:
     """Les webcams sont presque toujours en 16:9 ou 4:3 (1,1 à 2,0). Un rectangle carré ou en hauteur est souvent
-    autre chose : un bord du décor DANS la webcam (VOD du 01/11) ou la webcam collée à la mini-carte (Goomsii, 28/11)."""
-    return 1.0 if WEBCAM_ASPECT[0] <= ratio <= WEBCAM_ASPECT[1] else 0.7
+    autre chose : un bord du décor DANS la webcam (VOD du 01/11) ou la webcam collée à la mini-carte (Goomsii, 28/11).
+    Avantage léger : les potes ont aussi des webcams carrées ou en hauteur (28/12), et `_solid` écarte déjà le décor."""
+    return 1.0 if WEBCAM_ASPECT[0] <= ratio <= WEBCAM_ASPECT[1] else 0.9
+
+
+def _solid(gx, gy, x0, y0, x1, y1, ref_edge) -> float:
+    """Les côtés sont-ils nets d'un bout à l'autre ? (0 à 1). C'est ce qui distingue le vrai bord de la webcam d'un
+    meuble du décor ou de la mini-carte, dont le trait s'arrête en route. Côté collé au bord de l'image : ignoré."""
+    h, w = gx.shape
+    dx, dy = max(1, (x1 - x0) // 12), max(1, (y1 - y0) // 12)      # sans les coins (cadres arrondis)
+    out = 1.0
+    for border, line in ((x0 <= 1, gx[y0 + dy:y1 - dy, max(0, x0 - 1):x0 + 2].max(axis=1)),
+                         (x1 >= w - 2, gx[y0 + dy:y1 - dy, x1 - 1:x1 + 2].max(axis=1)),
+                         (y0 <= 1, gy[max(0, y0 - 1):y0 + 2, x0 + dx:x1 - dx].max(axis=0)),
+                         (y1 >= h - 2, gy[y1 - 1:y1 + 2, x0 + dx:x1 - dx].max(axis=0))):
+        if not border:
+            weak = float(np.partition(line, len(line) // 6)[len(line) // 6])       # la partie la moins nette du côté
+            out *= 0.25 + 0.75 * min(1.0, weak / (SOLID * ref_edge))
+    return out
+
+
+def _crossed(gy, x0, y0, x1, y1, ref_edge) -> bool:
+    """Un trait net traverse le rectangle de gauche à droite : ce sont deux choses empilées (mini-carte + webcam,
+    Goomsii). Regardé seulement pour les formes inhabituelles : un meuble peut aussi traverser une vraie webcam."""
+    dy = max(3, (y1 - y0) // 7)
+    rows = gy[y0 + dy:y1 - dy, x0 + 2:x1 - 1]
+    return bool(rows.size and np.percentile(rows, 8, axis=1).max() >= SOLID * ref_edge)
+
+
+def find_cam(frames: np.ndarray) -> dict | None:
+    """La webcam dans ces images (niveaux de gris, dans l'ordre du stream). Si elle change de place ou disparaît
+    (autre scène), rien de net sur l'ensemble : on cherche par morceaux, et il faut que deux morceaux soient d'accord."""
+    found = find_cam_rect(change_map(frames), *edge_maps(frames))
+    if found or len(frames) < 16:
+        return found
+    parts = [p for k in (2, 3) for p in np.array_split(frames, k) if len(p) >= 8]
+    rects = [r for r in (find_cam_rect(change_map(p), *edge_maps(p)) for p in parts) if r]
+    pairs = [(a, b) for i, a in enumerate(rects) for b in rects[i + 1:] if _iou(a, b) >= 0.8]
+    if not pairs:
+        return None
+    return max((r for pair in pairs for r in pair), key=lambda r: r["confidence"])
+
+
+def _iou(a: dict, b: dict) -> float:
+    w = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    h = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+    inter = max(0.0, w) * max(0.0, h)
+    return inter / (a["w"] * a["h"] + b["w"] * b["h"] - inter)
 
 
 def _rect_score(change, gx, gy, x0, y0, x1, y1, ref_edge, agitated):
@@ -169,5 +224,4 @@ def detect_cam(video: str, duration: float | None = None, in_game: list[float] |
     frames = sample_frames(video, duration, times=pick_times(duration, in_game))
     if len(frames) < 8:
         return None
-    gx, gy = edge_maps(frames)
-    return find_cam_rect(change_map(frames), gx, gy)
+    return find_cam(frames)

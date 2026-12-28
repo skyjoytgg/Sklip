@@ -490,21 +490,50 @@ def _analyze(video, root, title, themes, target, extra_moments, extra_stats, fol
     return session
 
 
+CAM_VERSION = 2          # 2 = 28/12 : bords nets d'un bout à l'autre, webcam trouvée partout dans l'image
+
+
 def _find_cam(video, cache, duration, hud_ready):
     """La webcam du streamer : trouvée toute seule (réglable à la main dans l'éditeur). Gardée en cache."""
     cam_file = os.path.join(cache, "cam.json")
     if os.path.exists(cam_file):
         with open(cam_file, encoding="utf-8") as f:
-            return json.load(f).get("cam")
+            seen = json.load(f)
+        if seen.get("v", 1) >= CAM_VERSION:
+            return seen.get("cam")
     from .camdetect import detect_cam
     try:
         hud = hud_ready()
-        in_game = [float(t) for t, s in zip(hud.t, hud.score_left) if s is not None]
+        in_game = [float(t) for t, s in zip(hud.t, hud.score_left) if s is not None] if hud is not None else []
         cam = detect_cam(video, duration, in_game)
     except Exception:
         cam = None
     with open(cam_file, "w", encoding="utf-8") as f:
-        json.dump({"cam": cam}, f)
+        json.dump({"v": CAM_VERSION, "cam": cam}, f)
+    return cam
+
+
+def find_cam_again(folder: str) -> dict | None:
+    """Éditeur, « Trouver ma webcam » : la recherche refaite sur un live déjà analysé (règles du 28/12), sans tout
+    réanalyser. Met à jour session.json si elle est trouvée ; sinon l'ancienne position reste."""
+    path = os.path.join(folder, "session.json")
+    with open(path, encoding="utf-8") as f:
+        session = json.load(f)
+    cache = os.path.join(folder, ".sklip")
+    os.makedirs(cache, exist_ok=True)
+    hud_file = os.path.join(cache, "hud.npz")
+    cam_file = os.path.join(cache, "cam.json")
+    if os.path.exists(cam_file):
+        os.remove(cam_file)                    # vraiment refaite, même si une recherche est en cache
+    # Sans bandeau de score en cache : _find_cam regarde tout le stream.
+    hud = Hud.load(hud_file) if os.path.exists(hud_file) else None
+    cam = _find_cam(session["video"], cache, float(session["duration"]), lambda: hud)
+    if cam:
+        with open(path, encoding="utf-8") as f:        # relue : elle a pu changer pendant la recherche
+            session = json.load(f)
+        session["cam_detected"] = cam
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(session, f, ensure_ascii=False, indent=1)
     return cam
 
 

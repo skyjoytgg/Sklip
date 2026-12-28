@@ -112,7 +112,8 @@ function CamPicker({ settings, set }) {
         </div>)}
       <div className="note">{corner === 'auto'
         ? "Sklip repère ta webcam dans chaque stream (même si tu la déplaces). Si besoin, tu pourras la régler précisément dans l'éditeur (bouton « Webcam »)."
-        : "Réglage précis possible dans l'éditeur (bouton « Webcam »)."} En 9:16, Sklip met ta webcam en haut et le jeu en dessous.</div>
+        : corner === 'none' ? "Ta webcam ne sera pas montrée à part."
+        : "Sklip cherche quand même l'emplacement exact dans chaque stream ; ce coin sert s'il ne la trouve pas."} En 9:16, Sklip met ta webcam en haut et le jeu en dessous.</div>
     </>
   );
 }

@@ -17,7 +17,7 @@ const DEFAULTS = {
   autoExport: false,                     // exporter tout seul les montages à la fin du live (option à cocher)
   teaser: true,                          // teaser au début des nouveaux montages
   learnStyle: true,                      // apprendre de mes montages (durées, clips retirés, mise en page…)
-  // Webcam : trouvée toute seule dans chaque stream (auto) ; sinon ce rectangle (réglé à la main). Défaut : position de Sky.
+  // Webcam : trouvée toute seule dans chaque stream (auto). Ce rectangle ne sert que réglé à la main (auto: false).
   cam: { x: 0.026, y: 0.056, w: 0.224, h: 0.222, enabled: true, auto: true },
   audio: {
     captureEnabled: true,

@@ -205,7 +205,7 @@ async function listMusic() {
 
 // Petites commandes (éditeur, miniatures…) : moteur qui reste ouvert, réponse sans ~1 s de démarrage (29/11).
 // Les grosses (analyse, export, capture…) gardent leur propre processus : pause, priorité basse, journal.
-const LIGHT_COMMANDS = new Set(['thumb', 'thumbnail', 'focus', 'transcribe', 'game-chat', 'music-scan', 'select',
+const LIGHT_COMMANDS = new Set(['thumb', 'thumbnail', 'focus', 'find-cam', 'transcribe', 'game-chat', 'music-scan', 'select',
   'themes', 'version', 'encoder', 'bpm', 'sfx', 'clip-info']);
 let engineWorker = null;
 const lightEngine = () => engineWorker || (engineWorker = createWorker(engineLocation(), { log: (m) => log.warn(m) }));
